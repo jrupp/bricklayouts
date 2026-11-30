@@ -1037,7 +1037,12 @@
         </nav>
     </article>
     <script>
-        let pref = localStorage.getItem('theme') || 'system';
+        let pref = 'system';
+        try {
+            pref = localStorage.getItem('theme') || 'system';
+        } catch (e) {
+            // Reading localStorage throws when the browser blocks site data.
+        }
         if (pref === 'system' && matchMedia('(prefers-color-scheme: dark)').matches) {
             pref = 'dark';
         }

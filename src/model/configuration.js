@@ -106,7 +106,14 @@ export class Configuration {
      * @private
      */
     _loadUserSettings() {
-        const savedConfig = localStorage.getItem('bricklayouts-config');
+        let savedConfig = null;
+        try {
+            savedConfig = localStorage.getItem('bricklayouts-config');
+        } catch (error) {
+            // Reading localStorage throws when the browser blocks site data;
+            // fall back to the defaults instead of aborting app startup.
+            return;
+        }
         if (savedConfig) {
             const parsed = JSON.parse(savedConfig);
             this._userSettings = {
@@ -123,7 +130,12 @@ export class Configuration {
      * @private
      */
     _saveUserSettings() {
-        localStorage.setItem('bricklayouts-config', JSON.stringify(this._userSettings));
+        try {
+            localStorage.setItem('bricklayouts-config', JSON.stringify(this._userSettings));
+        } catch (error) {
+            // Storage is blocked or full; settings still apply for this session.
+            console.warn('Unable to save user settings:', error);
+        }
     }
 
     /**

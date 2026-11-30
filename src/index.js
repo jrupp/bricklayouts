@@ -173,10 +173,19 @@ if (wantsSubscribeDialog) {
     if (!hasAccess) {
       SubscriptionDialogController.getInstance().show('Choose a plan to get started.');
     } else {
-      sessionStorage.removeItem('pendingSubscribe');
+      try {
+        sessionStorage.removeItem('pendingSubscribe');
+      } catch (error) {
+        // Web Storage is blocked; there is no stored intent to clear.
+      }
     }
   } else if (SubscriptionDialogController) {
-    sessionStorage.setItem('pendingSubscribe', 'true');
+    try {
+      sessionStorage.setItem('pendingSubscribe', 'true');
+    } catch (error) {
+      // Web Storage is blocked; the intent won't survive sign-in, but the
+      // dialog still opens and the loading overlay is still removed below.
+    }
     SubscriptionDialogController.getInstance()
       .show('Sign in or create an account to subscribe.', 'Get Started');
   }

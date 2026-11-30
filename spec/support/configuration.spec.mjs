@@ -132,6 +132,30 @@ describe("Configuration", () => {
             expect(config.userSnapToSize).toBe(128);
             expect(config.userBackgroundColor).toBe(0x00ff00);
         });
+
+        describe("when the browser blocks site data", () => {
+            beforeEach(() => {
+                // Blocking site data in Chrome makes reading window.localStorage throw.
+                spyOnProperty(window, 'localStorage', 'get').and.throwError(
+                    new DOMException('Access is denied for this document.', 'SecurityError'));
+            });
+
+            it("creates the instance with default user settings", () => {
+                let config;
+                expect(() => { config = Configuration.getInstance(); }).not.toThrow();
+                expect(config.userDefaultZoom).toBeNull();
+                expect(config.userSnapToSize).toBeNull();
+                expect(config.userBackgroundColor).toBeNull();
+            });
+
+            it("keeps changed user settings for the session without throwing", () => {
+                spyOn(console, 'warn');
+                const config = Configuration.getInstance();
+                expect(() => { config.userDefaultZoom = 0.75; }).not.toThrow();
+                expect(config.userDefaultZoom).toBe(0.75);
+                expect(console.warn).toHaveBeenCalled();
+            });
+        });
     });
 
     describe("Workspace Settings", () => {
