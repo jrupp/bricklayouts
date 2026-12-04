@@ -755,10 +755,7 @@ input.extra-text ~ output.invalid {
 	inset: calc(var(--_middle) - 1rem) 1rem auto auto;
 }
 
-#layoutNameDialog .field.invalid,
-#editLayerDialog .field.invalid,
-#editorSizeDialog .field.invalid,
-#newCustomComponentDialog .field.invalid {
+.field.invalid:has(output.invalid) {
 	margin-block-end: 2rem !important
 }
 
