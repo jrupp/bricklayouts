@@ -11694,26 +11694,33 @@ describe("LayoutController", function() {
             expect(sessionStorage.getItem(EDITOR_LAYOUT_KEY)).toBeNull();
         });
 
-        it("onNewLayoutClick exits editor mode first when active", async function () {
+        it("onNewLayoutClick refuses while the editor is open", async function () {
             layoutController.editorMode = true;
-            const exitSpy = spyOn(layoutController, 'exitEditorMode').and.callFake(() => {
-                layoutController.editorMode = false;
-            });
+            const exitSpy = spyOn(layoutController, 'exitEditorMode');
+            const dialogSpy = spyOn(layoutController, '_showEditorModeDialog').and.resolveTo();
             spyOn(layoutController, 'hideFileMenu').and.stub();
-            spyOn(layoutController, '_getAuthManager').and.returnValue(Promise.resolve(null));
+            spyOn(window, 'ui');
             await layoutController.onNewLayoutClick();
-            expect(exitSpy).toHaveBeenCalledWith(false);
+            expect(dialogSpy)
+                .toHaveBeenCalledWith('You must exit the Editor to start a new layout.');
+            expect(exitSpy).not.toHaveBeenCalled();
+            expect(window.ui).not.toHaveBeenCalledWith('#newLayoutConfirmDialog');
+            expect(layoutController.editorMode).toBeTrue();
         });
 
-        it("onImportClick exits editor mode first when active", async function () {
+        it("onImportClick refuses while the editor is open", async function () {
             layoutController.editorMode = true;
-            const exitSpy = spyOn(layoutController, 'exitEditorMode').and.callFake(() => {
-                layoutController.editorMode = false;
-            });
-            spyOn(layoutController, '_getAuthManager').and.returnValue(Promise.resolve(null));
-            spyOn(layoutController, '_openLocalFile').and.stub();
+            const exitSpy = spyOn(layoutController, 'exitEditorMode');
+            const dialogSpy = spyOn(layoutController, '_showEditorModeDialog').and.resolveTo();
+            spyOn(layoutController, 'hideFileMenu').and.stub();
+            const authSpy = spyOn(layoutController, '_getAuthManager').and.resolveTo(null);
+            const openSpy = spyOn(layoutController, '_openLocalFile').and.stub();
             await layoutController.onImportClick();
-            expect(exitSpy).toHaveBeenCalledWith(false);
+            expect(dialogSpy).toHaveBeenCalledWith('You must exit the Editor to open a layout.');
+            expect(exitSpy).not.toHaveBeenCalled();
+            expect(authSpy).not.toHaveBeenCalled();
+            expect(openSpy).not.toHaveBeenCalled();
+            expect(layoutController.editorMode).toBeTrue();
         });
     });
 

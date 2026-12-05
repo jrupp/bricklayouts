@@ -1551,6 +1551,21 @@ i + span.label {
 		border-radius: 0;
 	}
 
+	/* Opened from a browser tile, which on small screens is under the user's
+	   thumb, so it becomes a bottom sheet like #selToolMenu. The JS that places
+	   it at the tile on larger screens leaves it alone here. */
+	#mocMenu,
+	#mocMenu.active {
+		inset: auto 0 0 0;
+		min-inline-size: 16rem;
+		inline-size: 100%;
+		min-block-size: auto;
+		transform: none !important;
+		background-color: var(--surface-variant) !important;
+		color: var(--on-surface-variant) !important;
+		border-radius: 0;
+	}
+
 	.field.border>:is(input,textarea,select) {
 		border-width: 0.75px;
 		border-left-width: 0.75px;

@@ -32,21 +32,31 @@ export class ImageCropController {
       dialog.id = 'editorCropDialog';
       dialog.className = 'no-padding border surface-container-high small-round';
 
+      // Touch screens have no keyboard or wheel to mention, and the shorter text
+      // leaves more of a phone's height for the image.
+      const instructions = window.matchMedia?.('(pointer: coarse)').matches
+        ? 'Drag to move the image and pinch to zoom. The highlighted region will be used.'
+        : 'Drag or use the arrow keys to move the image. Scroll, pinch or press + and - to '
+          + 'zoom. The highlighted region will be used.';
+
       // Size the crop viewport to a reasonable fraction of the viewport.
       const viewportW = Math.min(720, Math.max(320, Math.floor(window.innerWidth * 0.7)));
-      const viewportH = Math.min(540, Math.max(240, Math.floor(window.innerHeight * 0.6)));
 
       dialog.innerHTML = `
         <div>
           <header class="fill top-round small-round small-padding right-padding" style="min-block-size: 3.2rem;">
             <nav>
               <h6 class="max">Select Region</h6>
+              <button class="circle medium transparent" id="editorCropDialogClose">
+                <i class="medium bold">close</i>
+              </button>
             </nav>
           </header>
           <div style="padding: 0.5rem;">
-            <p class="small-text no-margin">Drag or use the arrow keys to move the image.
-              Scroll, pinch or press + and - to zoom. The highlighted region will be used.</p>
-            <div id="editorCropCanvasHost" style="margin-top: 0.5rem; width: ${viewportW}px; height: ${viewportH}px; touch-action: none; overflow: hidden;"></div>
+            <p class="extra-text no-margin" id="editorCropDialogInstructions"
+              style="max-inline-size: ${viewportW}px;"></p>
+            <div id="editorCropCanvasHost" style="margin-top: 0.5rem; width: ${viewportW}px;
+              height: 0; touch-action: none; overflow: hidden;"></div>
           </div>
           <hr>
           <nav class="no-padding no-space no-margin">
@@ -55,11 +65,22 @@ export class ImageCropController {
           </nav>
         </div>
       `;
+      dialog.querySelector('#editorCropDialogInstructions').textContent = instructions;
       document.body.appendChild(dialog);
+
+      // The dialog is laid out (though hidden) once attached, so the space its
+      // header, text and buttons take can be measured with the canvas host still
+      // empty. The image gets what is left of the dialog's 80% maximum height.
+      const dialogChrome = dialog.offsetHeight;
+      const viewportH = Math.min(
+        540,
+        Math.max(160, Math.floor(window.innerHeight * 0.8) - dialogChrome),
+      );
+      const host = dialog.querySelector('#editorCropCanvasHost');
+      host.style.height = `${viewportH}px`;
 
       // eslint-disable-next-line no-undef
       const closeDialog = () => ui('#editorCropDialog');
-      const host = dialog.querySelector('#editorCropCanvasHost');
 
       const app = new Application();
       let disposed = false;
@@ -99,6 +120,9 @@ export class ImageCropController {
         closing = true;
         closeDialog();
       };
+
+      // The X does what Cancel does.
+      dialog.querySelector('#editorCropDialogClose').addEventListener('click', () => finish(null));
 
       app.init({ width: viewportW, height: viewportH, backgroundAlpha: 0, antialias: true })
         .then(() => {

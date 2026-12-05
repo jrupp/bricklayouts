@@ -85,6 +85,34 @@ describe("ImageCropController", function () {
     expect(document.getElementById('editorCropDialog')).toBeNull();
   });
 
+  it("treats the X button as a cancel", async function () {
+    const pending = new ImageCropController().show(texture, 32, 32);
+    const dialog = await waitForOpenDialog();
+
+    dialog.querySelector('#editorCropDialogClose').click();
+
+    expect(await pending).toBeNull();
+    expect(closedWhileAttached).toEqual([true]);
+    expect(document.getElementById('editorCropDialog')).toBeNull();
+  });
+
+  it("keeps the whole dialog within the screen's height", async function () {
+    const pending = new ImageCropController().show(texture, 32, 32);
+    const dialog = await waitForOpenDialog();
+
+    expect(dialog.querySelector('#editorCropDialogInstructions').textContent)
+      .toContain('The highlighted region will be used.');
+    // At least the minimum canvas height is always kept, so only a screen tall
+    // enough for that can hold the rest of the dialog.
+    if (window.innerHeight * 0.8 - (dialog.offsetHeight
+      - dialog.querySelector('#editorCropCanvasHost').offsetHeight) >= 160) {
+      expect(dialog.offsetHeight).toBeLessThanOrEqual(Math.floor(window.innerHeight * 0.8));
+    }
+
+    dialog.querySelector('#editorCropDialogCancel').click();
+    await pending;
+  });
+
   it("resolves a confirmed crop only once the dialog has closed", async function () {
     let result;
     const pending = new ImageCropController().show(texture, 32, 32)

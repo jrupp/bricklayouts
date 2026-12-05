@@ -163,6 +163,8 @@ const DRAG_THRESHOLD_CONNECTION = 16.0;
  * @default 0
  */
 const ALL_CATEGORY_INDEX = 0;
+/** Screens on which styles.css shows the MOC menu as a bottom sheet. */
+const MOC_MENU_SHEET_QUERY = '(max-width: 50rem)';
 
 /**
  * How long a touch must be held on a button, in ms, before its menu opens.
@@ -1072,11 +1074,17 @@ export class LayoutController {
       rtButton.addEventListener('click', () => this.showRandomTreesDialog());
       this.componentBrowser.appendChild(rtButton);
     }
+    const allSelected = this.groupSelect.selectedIndex == ALL_CATEGORY_INDEX;
+    // Under "All", MOCs go after the catalogue parts, whatever order they were
+    // registered in, and before the Custom Baseplate/Shape/Text buttons.
+    const mocButtons = [];
     this.trackData.bundles[0].assets.forEach(/** @param {TrackData} track */(track) => {
-      if ((this.groupSelect.selectedIndex == ALL_CATEGORY_INDEX || track.category === selectedCategory || ((track.mine !== void 0 && selectedCategory === 'mine'))) && (searchQuery.length === 0 || track.name.toLowerCase().includes(searchQuery)) && track.alias !== 'baseplate' && track.alias !== 'shape' && track.alias !== 'text') {
-        if (this.groupSelect.selectedIndex == ALL_CATEGORY_INDEX && searchQuery.length === 0 && track.mine !== void 0) {
-          return;
-        }
+      const inCategory = allSelected || track.category === selectedCategory
+        || (track.mine !== void 0 && selectedCategory === 'mine');
+      const matchesSearch = searchQuery.length === 0
+        || track.name.toLowerCase().includes(searchQuery);
+      if (inCategory && matchesSearch && track.alias !== 'baseplate' && track.alias !== 'shape'
+        && track.alias !== 'text') {
         let button = document.createElement('button');
         let label = document.createElement('span');
         label.textContent = track.name;
@@ -1127,10 +1135,15 @@ export class LayoutController {
           button.addEventListener('contextmenu', (e) => e.preventDefault());
           button.classList.add('mine');
         }
+        if (allSelected && track.mine !== void 0) {
+          mocButtons.push(button);
+          return;
+        }
         this.componentBrowser.appendChild(button);
       }
     });
-    if (this.groupSelect.selectedIndex == ALL_CATEGORY_INDEX && searchQuery.length === 0) {
+    mocButtons.forEach((button) => this.componentBrowser.appendChild(button));
+    if (allSelected && searchQuery.length === 0) {
       this.componentBrowser.appendChild(this._createCustomComponentButton(DataTypes.BASEPLATE, "Custom Baseplate", 'img/icon-add-black.png'));
       this.componentBrowser.appendChild(this._createCustomComponentButton(DataTypes.SHAPE, "Custom Shape", 'img/icon-addshape-black.png'));
       this.componentBrowser.appendChild(this._createCustomComponentButton(DataTypes.TEXT, "Custom Text", 'img/icon-addtext-black.png'));
@@ -1181,7 +1194,8 @@ export class LayoutController {
   /**
    * Open the MOC menu next to the given element. It opens below the element,
    * or above it when there is not enough room: the browser sits at the bottom
-   * of the screen.
+   * of the screen. On small screens styles.css shows it as a bottom sheet
+   * instead, so it is not positioned here.
    * @param {HTMLElement} anchor The element the menu belongs to
    * @param {String} alias The alias of the MOC base data the menu acts on
    * @private
@@ -1191,6 +1205,32 @@ export class LayoutController {
     const menu = this._getMocMenu();
     menu.dataset.alias = alias;
 
+    if (window.matchMedia?.(MOC_MENU_SHEET_QUERY).matches) {
+      menu.style.left = '';
+      menu.style.top = '';
+    } else {
+      this._positionMocMenu(menu, anchor);
+    }
+    menu.classList.add('active');
+
+    this._mocMenuAnchor = anchor;
+    this._mocMenuOutsideHandler = (event) => {
+      // Not the anchor either: the 3-dot icon's own click toggles the menu shut.
+      if (!menu.contains(event.target) && !anchor.contains(event.target)) {
+        this._hideMocMenu();
+      }
+    };
+    document.addEventListener('pointerdown', this._mocMenuOutsideHandler, true);
+  }
+
+  /**
+   * Places the MOC menu below its anchor, or above it when there is not
+   * enough room, keeping it on screen.
+   * @param {HTMLMenuElement} menu
+   * @param {HTMLElement} anchor
+   * @private
+   */
+  _positionMocMenu(menu, anchor) {
     const margin = 8;
     let rect = anchor.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0 && anchor.parentElement) {
@@ -1207,16 +1247,6 @@ export class LayoutController {
     }
     menu.style.left = `${left}px`;
     menu.style.top = `${top}px`;
-    menu.classList.add('active');
-
-    this._mocMenuAnchor = anchor;
-    this._mocMenuOutsideHandler = (event) => {
-      // Not the anchor either: the 3-dot icon's own click toggles the menu shut.
-      if (!menu.contains(event.target) && !anchor.contains(event.target)) {
-        this._hideMocMenu();
-      }
-    };
-    document.addEventListener('pointerdown', this._mocMenuOutsideHandler, true);
   }
 
   /**
@@ -2787,7 +2817,10 @@ export class LayoutController {
    */
   async onNewLayoutClick() {
     if (this.editorMode) {
-      await this.exitEditorMode(false);
+      // Starting over here would throw away both the component being edited
+      // and the layout set aside while the editor is open.
+      this.hideFileMenu();
+      await this._showEditorModeDialog('You must exit the Editor to start a new layout.');
       return;
     }
     if (this.readOnly) {
@@ -3620,9 +3653,19 @@ export class LayoutController {
    * @private
    */
   _showMocEditorModeDialog(action = 'delete') {
+    return this._showEditorModeDialog(`You must exit the Editor to ${action} MOCs.`);
+  }
+
+  /**
+   * Tell the user that what they tried cannot be done while the editor is open.
+   * @param {String} text The explanation to show
+   * @returns {Promise<void>}
+   * @private
+   */
+  _showEditorModeDialog(text) {
     return this._showMocNoticeDialog('mocEditorModeDialog', 'Exit the Editor', (body) => {
       const message = document.createElement('p');
-      message.textContent = `You must exit the Editor to ${action} MOCs.`;
+      message.textContent = text;
       body.appendChild(message);
     });
   }
@@ -3871,7 +3914,11 @@ export class LayoutController {
    */
   async onImportClick() {
     if (this.editorMode) {
-      await this.exitEditorMode(false);
+      // Opening a layout here would throw away both the component being edited
+      // and the layout set aside while the editor is open.
+      this.hideFileMenu();
+      await this._showEditorModeDialog('You must exit the Editor to open a layout.');
+      return;
     }
     // Check if user is authenticated with cloud access
     const authManager = await this._getAuthManager();

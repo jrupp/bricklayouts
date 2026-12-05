@@ -105,6 +105,34 @@ describe("LayoutController MOC editing", function () {
     return menu()?.classList.contains('active') ?? false;
   }
 
+  describe("under the All category", function () {
+    beforeEach(function () {
+      const part = {
+        alias: 'straight', name: 'Straight Mo', category: 'track', scale: 1, type: 'track',
+        image: document.createElement('img'),
+      };
+      // Registered ahead of the catalogue part, as a MOC from an opened file can be.
+      controller.trackData.bundles[0].assets.push(part);
+      controller.groupSelect.selectedIndex = 0;
+    });
+
+    function labels() {
+      controller.createComponentBrowser();
+      return Array.from(browser.querySelectorAll('button')).map((b) => b.title);
+    }
+
+    it("lists MOCs after the parts and before the custom component buttons", function () {
+      expect(labels()).toEqual([
+        'Straight Mo', 'My MOC', 'Custom Baseplate', 'Custom Shape', 'Custom Text',
+      ]);
+    });
+
+    it("still lists MOCs after the parts while searching", function () {
+      controller.searchElement.value = 'mo';
+      expect(labels()).toEqual(['Straight Mo', 'My MOC']);
+    });
+  });
+
   describe("browser button", function () {
     it("shows a 3-dot menu icon in place of the trash can", function () {
       const icons = Array.from(mocButton().querySelectorAll('i')).map((i) => i.textContent);
@@ -129,6 +157,37 @@ describe("LayoutController MOC editing", function () {
       icon.click();
 
       expect(menuIsOpen()).toBeFalse();
+    });
+
+    /** Makes the small-screen media query report the given answer. */
+    function smallScreen(matches) {
+      const realMatchMedia = window.matchMedia.bind(window);
+      spyOn(window, 'matchMedia').and.callFake((query) => (query === '(max-width: 50rem)'
+        ? { matches, media: query }
+        : realMatchMedia(query)));
+    }
+
+    it("leaves the menu unpositioned on small screens, where it is a bottom sheet", function () {
+      smallScreen(false);
+      const icon = mocButton().querySelector('i');
+      icon.click();
+      controller._hideMocMenu();
+      window.matchMedia.and.callFake((query) => ({ matches: true, media: query }));
+
+      icon.click();
+
+      expect(menuIsOpen()).toBeTrue();
+      // Left over from opening on a larger screen, these would override the sheet.
+      expect(menu().style.left).toBe('');
+      expect(menu().style.top).toBe('');
+    });
+
+    it("places the menu at its tile on larger screens", function () {
+      smallScreen(false);
+      mocButton().querySelector('i').click();
+
+      expect(menu().style.left).toMatch(/px$/);
+      expect(menu().style.top).toMatch(/px$/);
     });
 
     it("gives buttons that are not MOCs no menu", function () {
@@ -463,6 +522,18 @@ describe("LayoutController MOC editing", function () {
 
       expect(document.getElementById('mocEditorModeDialog').textContent)
         .toContain('You must exit the Editor to edit MOCs.');
+      document.getElementById('mocEditorModeDialogOk').click();
+      await pending;
+      expect(document.getElementById('mocEditorModeDialog')).toBeNull();
+    });
+
+    it("tells the user to exit the editor to open a layout", async function () {
+      const pending = controller
+        ._showEditorModeDialog('You must exit the Editor to open a layout.');
+
+      const dialog = document.getElementById('mocEditorModeDialog');
+      expect(dialog.textContent).toContain('Exit the Editor');
+      expect(dialog.textContent).toContain('You must exit the Editor to open a layout.');
       document.getElementById('mocEditorModeDialogOk').click();
       await pending;
       expect(document.getElementById('mocEditorModeDialog')).toBeNull();
