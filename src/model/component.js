@@ -450,10 +450,18 @@ export class Component extends Container {
   static fromComponent(baseData, component, layer, options = {}) {
     if (Array.from(component.connections.values()).length === 0 || (baseData.connections ?? []).length === 0) {
       // Calculate a position that is next to the component instead.
-      let width = baseData.width ?? 0;
+      let width = options.width ?? baseData.width ?? 0;
       // Helper to calculate the position vector for a new component next to another
       function calculateNextToPosition(component, width) {
-        let vec = new PolarVector((component.sprite.width / 2) + (width / 2), 0, 0);
+        let compWidth;
+        if (component instanceof ComponentGroup) {
+          // A group has no sprite; measure its bounds in the layer's coordinates.
+          const gb = component.getBounds();
+          compWidth = layer.toLocal({x: gb.maxX, y: gb.minY}).x - layer.toLocal({x: gb.minX, y: gb.minY}).x;
+        } else {
+          compWidth = component.sprite.width;
+        }
+        let vec = new PolarVector((compWidth / 2) + (width / 2), 0, 0);
         return vec.getEndPosition(component.getPose());
       }
       let newPos = calculateNextToPosition(component, width);
