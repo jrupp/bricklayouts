@@ -164,6 +164,47 @@ describe("EditorController", function () {
     });
   });
 
+  describe("category dropdown", function () {
+    const allCategories = () => new Map([
+      ['9V', 'Track'], ['baseplates', 'Baseplates'], ['structures', 'Structures'],
+      ['table', 'Tables'], ['custom', 'Custom'], ['mine', 'My MOCs']
+    ]);
+    let fixture;
+
+    beforeEach(function () {
+      fixture = createEditorDom();
+    });
+
+    afterEach(function () {
+      fixture.remove();
+    });
+
+    it("hides My MOCs and Custom and puts Structures first", function () {
+      const layoutController = createFakeLayoutController();
+      layoutController.categories = allCategories();
+      new EditorController(layoutController, false);
+      const options = Array.from(document.getElementById('componentCategories').options);
+      expect(options.map((o) => o.value)).toEqual(['structures', '9V', 'baseplates', 'table']);
+    });
+
+    it("selects Structures by default and shows its baseplate option", function () {
+      const layoutController = createFakeLayoutController();
+      layoutController.categories = allCategories();
+      new EditorController(layoutController, false);
+      expect(document.getElementById('componentCategories').value).toBe('structures');
+      expect(document.getElementById('componentBaseplateField').classList.contains('hidden'))
+        .toBeFalse();
+    });
+
+    it("leaves the shared category map unchanged", function () {
+      const layoutController = createFakeLayoutController();
+      layoutController.categories = allCategories();
+      new EditorController(layoutController, false);
+      expect([...layoutController.categories.keys()])
+        .toEqual(['9V', 'baseplates', 'structures', 'table', 'custom', 'mine']);
+    });
+  });
+
   describe("exportComponent", function () {
     let controller;
     let saveAsSpy;
@@ -443,7 +484,7 @@ describe("EditorController", function () {
       expect(controller.testComps).toHaveSize(0);
       expect(controller.baseData.alias).toBe('newComponent');
       expect(controller.baseData.name).toBe('New Component');
-      expect(controller.baseData.category).toBe('9V');
+      expect(controller.baseData.category).toBe('structures');
     });
 
     it("resets form inputs so a subsequent session starts fresh", function () {
@@ -454,10 +495,10 @@ describe("EditorController", function () {
       expect(scaleInput.value).toBe('1');
       expect(aliasInput.value).toBe('newComponent');
       expect(nameInput.value).toBe('New Component');
-      expect(categories.options[categories.selectedIndex].value).toBe('9V');
+      expect(categories.options[categories.selectedIndex].value).toBe('structures');
       expect(bpToggle.checked).toBeFalse();
       expect(bpColor.selectedIndex).toBe(0);
-      expect(bpField.classList.contains('hidden')).toBeTrue();
+      expect(bpField.classList.contains('hidden')).toBeFalse();
       expect(bpColorField.classList.contains('hidden')).toBeTrue();
       expect(connectionsList.innerHTML).toBe('');
     });

@@ -111,7 +111,7 @@ export class EditorController {
     return {
       alias: 'newComponent',
       name: 'New Component',
-      category: '9V',
+      category: 'structures',
       src: '',
       image: null,
       scale: 1.0,
@@ -151,7 +151,8 @@ export class EditorController {
     document.getElementById('componentAlias').addEventListener('keydown', (event) => { event.stopPropagation(); });
     document.getElementById('componentName').addEventListener('change', boundSave);
     document.getElementById('componentName').addEventListener('keydown', (event) => { event.stopPropagation(); });
-    this.layoutController.categories.forEach((category, key) => {
+    const editorCategories = EditorController.editorCategories(this.layoutController.categories);
+    editorCategories.forEach(([key, category]) => {
       let option = document.createElement('option');
       option.value = key;
       option.title = category;
@@ -159,11 +160,13 @@ export class EditorController {
       label.className = 'label';
       label.textContent = category;
       option.appendChild(label);
-      if (category == this.baseData.category) {
+      if (key === this.baseData.category) {
         option.selected = true;
       }
       document.getElementById('componentCategories').appendChild(option);
     });
+    document.getElementById('componentBaseplateField')
+      .classList.toggle('hidden', this.baseData.category !== 'structures');
     document.getElementById('componentCategories').addEventListener('change', (event) => {
       if (event.currentTarget.value === 'structures') {
         document.getElementById('componentBaseplateField').classList.remove('hidden');
@@ -465,7 +468,8 @@ export class EditorController {
     if (bpToggle) bpToggle.checked = false;
     const bpColor = document.getElementById('componentBaseplateColor');
     if (bpColor && bpColor.options && bpColor.options.length > 0) bpColor.selectedIndex = 0;
-    document.getElementById('componentBaseplateField')?.classList.add('hidden');
+    document.getElementById('componentBaseplateField')
+      ?.classList.toggle('hidden', this.baseData.category !== 'structures');
     document.getElementById('componentBaseplateColorField')?.classList.add('hidden');
     const connectionsList = document.getElementById('componentEditorConnectionsList');
     if (connectionsList) connectionsList.innerHTML = '';
@@ -478,6 +482,21 @@ export class EditorController {
       connectionEditor.classList.add('hidden');
       connectionEditor.setAttribute('data-connection', '-1');
     }
+  }
+
+  /**
+   * Builds the category choices for the editor's category dropdown. "My MOCs" and
+   * "Custom" are left out because editor-made components cannot be placed in them,
+   * and "Structures" is moved to the top because it is the most common choice.
+   * The other categories keep their original order.
+   * @param {Map<String, String>} categories Category key to display name
+   * @returns {Array<[String, String]>} Ordered [key, name] pairs
+   */
+  static editorCategories(categories) {
+    const hidden = new Set(['mine', 'custom']);
+    const entries = [...categories].filter(([key]) => !hidden.has(key));
+    const first = entries.filter(([key]) => key === 'structures');
+    return [...first, ...entries.filter(([key]) => key !== 'structures')];
   }
 
   /**
