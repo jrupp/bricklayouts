@@ -46,6 +46,7 @@ PixiJS v8 (rendering), Jasmine (testing), Tabulator (tables), RBush (spatial ind
 - Tests should verify proper calls are made OR final observable state — do not write static code analysis tests
 - If testing internal calls becomes too complex with mocks, test final observable state instead
 - Keep changes minimal in scope
+- After changing UI (`index.html`, `styles.css`, or dialogs/menus built in JS), run the `ui-review` skill before reporting the work as done
 - Consider browser compatibility: desktop Chrome/Firefox/Safari/Edge, mobile Safari (iOS), mobile Chrome (iOS/Android)
 - The Visual Viewport API handles iOS Chrome rotation — see `layoutController.js` `initWindowEvents()`
 - API Gateway Cognito authorizer expects ID tokens, not access tokens
