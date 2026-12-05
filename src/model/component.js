@@ -450,7 +450,7 @@ export class Component extends Container {
   static fromComponent(baseData, component, layer, options = {}) {
     if (Array.from(component.connections.values()).length === 0 || (baseData.connections ?? []).length === 0) {
       // Calculate a position that is next to the component instead.
-      let width = baseData.width ?? 0;
+      let width = options.width ?? baseData.width ?? 0;
       // Helper to calculate the position vector for a new component next to another
       function calculateNextToPosition(component, width) {
         let compWidth;
