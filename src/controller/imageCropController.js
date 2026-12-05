@@ -87,13 +87,36 @@ export class ImageCropController {
       let opened = false;
       let closing = false;
       let cleanup = () => {};
+      // Moves or zooms the image for a key, once the image is ready. Returns
+      // whether the key was one of its own.
+      let handleImageKey = () => false;
       // Anything that closes the dialog without choosing (Escape, a click on the
       // overlay) is a cancel.
       let outcome = null;
 
+      // Keys are taken at window, ahead of the layout's own handler there, for
+      // as long as the dialog is up. Nothing needs focusing first, and nothing
+      // typed while the dialog is open (arrow keys, Delete, Ctrl+Z...) reaches
+      // the layout behind it. Escape passes on: it closes the dialog. Stopping
+      // the event leaves its default action alone, so Tab, and Enter or Space
+      // on a button, still work.
+      const onWindowKeyDown = (e) => {
+        // EditorController.reset() can remove the dialog outright, which fires
+        // no close event; keys must not stay captured after that.
+        if (!dialog.isConnected) {
+          window.removeEventListener('keydown', onWindowKeyDown, true);
+          return;
+        }
+        if (e.key === 'Escape') return;
+        if (handleImageKey(e)) e.preventDefault();
+        e.stopPropagation();
+      };
+      window.addEventListener('keydown', onWindowKeyDown, true);
+
       const settle = () => {
         if (disposed) return;
         disposed = true;
+        window.removeEventListener('keydown', onWindowKeyDown, true);
         cleanup();
         try { app.destroy({ removeView: true }, { children: true }); } catch (_e) { /* ignore */ }
         dialog.remove();
@@ -239,13 +262,15 @@ export class ImageCropController {
           app.canvas.addEventListener('wheel', onWheel, { passive: false });
 
           // Interaction: keyboard. Arrow keys move the image the way a drag
-          // does, and + and - zoom about the selection's centre. Handled keys go
-          // no further, so the layout's own arrow-key and shortcut handling on
-          // window never sees them; anything else, Escape included, passes on.
+          // does, and + and - zoom about the selection's centre, wherever focus
+          // is in the dialog (see onWindowKeyDown). The canvas still takes focus
+          // when the dialog opens, for screen readers and so that Enter does not
+          // land on the X.
           app.canvas.tabIndex = 0;
+          app.canvas.setAttribute('autofocus', '');
           app.canvas.setAttribute('aria-label', 'Image to crop. Use the arrow keys to move '
             + 'it, and plus and minus to zoom.');
-          const onKeyDown = (e) => {
+          handleImageKey = (e) => {
             const step = e.shiftKey ? 40 : 10;
             switch (e.key) {
               case 'ArrowLeft':
@@ -269,13 +294,11 @@ export class ImageCropController {
                 zoomAt(selX + selW / 2, selY + selH / 2, 1 / 1.1);
                 break;
               default:
-                return;
+                return false;
             }
             clampSprite();
-            e.preventDefault();
-            e.stopPropagation();
+            return true;
           };
-          app.canvas.addEventListener('keydown', onKeyDown);
 
           // Pinch-to-zoom (two-pointer)
           // The image point under the fingers when the pinch starts stays under
@@ -336,7 +359,6 @@ export class ImageCropController {
             app.canvas.removeEventListener('pointercancel', onUp);
             app.canvas.removeEventListener('pointerleave', onUp);
             app.canvas.removeEventListener('wheel', onWheel);
-            app.canvas.removeEventListener('keydown', onKeyDown);
             app.canvas.removeEventListener('pointerdown', pinchDown);
             app.canvas.removeEventListener('pointermove', pinchMove);
             app.canvas.removeEventListener('pointerup', pinchUp);

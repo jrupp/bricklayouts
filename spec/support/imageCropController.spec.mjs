@@ -146,24 +146,32 @@ describe("ImageCropController", function () {
   });
 
   describe("keyboard", function () {
-    /** Opens the dialog, sends the keys to its canvas, and confirms the crop. */
-    async function cropWithKeys(...keys) {
+    /**
+     * Opens the dialog, sends the keys to its canvas (or to the element
+     * `pickTarget` chooses), and confirms the crop.
+     */
+    async function cropWithKeysAt(pickTarget, ...keys) {
       const pending = new ImageCropController().show(texture, 32, 32);
       const dialog = await waitForOpenDialog();
       const canvas = dialog.querySelector('canvas');
+      const target = pickTarget(dialog, canvas);
       const events = keys.map((key) => {
         const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
-        canvas.dispatchEvent(event);
+        target.dispatchEvent(event);
         return event;
       });
       dialog.querySelector('#editorCropDialogConfirm').click();
       return { frame: (await pending).frame, canvas, events };
     }
 
+    const cropWithKeys = (...keys) => cropWithKeysAt((dialog, canvas) => canvas, ...keys);
+
     it("makes the image focusable and describes the keys", async function () {
       const { canvas } = await cropWithKeys();
 
       expect(canvas.tabIndex).toBe(0);
+      // Focused when the dialog opens, rather than the X, which Enter would press.
+      expect(canvas.hasAttribute('autofocus')).toBeTrue();
       expect(canvas.getAttribute('aria-label')).toContain('arrow keys');
     });
 
@@ -199,6 +207,66 @@ describe("ImageCropController", function () {
 
         expect(reachedWindow).toEqual(['Escape']);
         expect(events.map((event) => event.defaultPrevented)).toEqual([true, true, false]);
+      } finally {
+        window.removeEventListener('keydown', onWindowKey);
+      }
+    });
+
+    it("moves the image without anything in the dialog being focused", async function () {
+      const { frame: start } = await cropWithKeys();
+      const { frame: moved } = await cropWithKeysAt(() => document.body, 'ArrowLeft');
+      const { frame: zoomed } = await cropWithKeysAt(() => document.body, '+');
+
+      expect(moved.x).toBeGreaterThan(start.x);
+      expect(zoomed.width).toBeLessThan(start.width);
+    });
+
+    it("moves the image while one of the dialog's buttons is focused", async function () {
+      const { frame: start } = await cropWithKeys();
+      const { frame: moved } = await cropWithKeysAt(
+        (dialog) => dialog.querySelector('#editorCropDialogClose'),
+        'ArrowLeft',
+      );
+
+      expect(moved.x).toBeGreaterThan(start.x);
+    });
+
+    it("keeps the layout's other shortcuts from acting behind the dialog", async function () {
+      const reachedWindow = [];
+      const onWindowKey = (event) => reachedWindow.push(event.key);
+      window.addEventListener('keydown', onWindowKey);
+      try {
+        const { events } = await cropWithKeysAt(() => document.body, 'Delete', 'z', 'r', 'Tab');
+
+        expect(reachedWindow).toEqual([]);
+        // Left to the browser: Tab still moves focus around the dialog.
+        expect(events.some((event) => event.defaultPrevented)).toBeFalse();
+      } finally {
+        window.removeEventListener('keydown', onWindowKey);
+      }
+    });
+
+    it("lets keys reach the layout again once the dialog has gone", async function () {
+      const reachedWindow = [];
+      const onWindowKey = (event) => reachedWindow.push(event.key);
+      window.addEventListener('keydown', onWindowKey);
+      try {
+        const pending = new ImageCropController().show(texture, 32, 32);
+        const dialog = await waitForOpenDialog();
+        dialog.querySelector('#editorCropDialogCancel').click();
+        await pending;
+        document.body.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }),
+        );
+
+        // Left the editor while open, which removes it without closing it.
+        new ImageCropController().show(texture, 32, 32);
+        (await waitForOpenDialog()).remove();
+        document.body.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }),
+        );
+
+        expect(reachedWindow).toEqual(['ArrowUp', 'ArrowDown']);
       } finally {
         window.removeEventListener('keydown', onWindowKey);
       }
