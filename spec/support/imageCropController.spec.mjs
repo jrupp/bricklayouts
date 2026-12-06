@@ -186,16 +186,30 @@ describe("ImageCropController", function () {
       expect(back.width).toBeCloseTo(start.width, 5);
     });
 
-    it("moves the image with the arrow keys", async function () {
+    it("moves the selection over the image with the arrow keys", async function () {
       // The 64x32 image is twice as wide as the square selection, so it has room
       // to move sideways but not up and down.
       const { frame: start } = await cropWithKeys();
-      const { frame: moved } = await cropWithKeys('ArrowLeft');
-      const { frame: pinned } = await cropWithKeys('ArrowUp');
+      const { frame: left } = await cropWithKeys('ArrowLeft');
+      const { frame: right } = await cropWithKeys('ArrowRight');
+      const { frame: pinnedUp } = await cropWithKeys('ArrowUp');
+      const { frame: pinnedDown } = await cropWithKeys('ArrowDown');
 
-      // Moving the image left brings more of its right-hand side under the selection.
-      expect(moved.x).toBeGreaterThan(start.x);
-      expect(pinned.y).toBe(start.y);
+      // The selection moves the way the arrow points, over a still image.
+      expect(left.x).toBeLessThan(start.x);
+      expect(right.x).toBeGreaterThan(start.x);
+      expect(pinnedUp.y).toBe(start.y);
+      expect(pinnedDown.y).toBe(start.y);
+    });
+
+    it("moves the selection up and down with the arrow keys", async function () {
+      // Zooming in leaves room to move up and down as well.
+      const { frame: start } = await cropWithKeys('+', '+');
+      const { frame: up } = await cropWithKeys('+', '+', 'ArrowUp');
+      const { frame: down } = await cropWithKeys('+', '+', 'ArrowDown');
+
+      expect(up.y).toBeLessThan(start.y);
+      expect(down.y).toBeGreaterThan(start.y);
     });
 
     it("keeps the keys it uses away from the layout's own shortcuts", async function () {
@@ -212,23 +226,23 @@ describe("ImageCropController", function () {
       }
     });
 
-    it("moves the image without anything in the dialog being focused", async function () {
+    it("moves the selection without anything in the dialog being focused", async function () {
       const { frame: start } = await cropWithKeys();
       const { frame: moved } = await cropWithKeysAt(() => document.body, 'ArrowLeft');
       const { frame: zoomed } = await cropWithKeysAt(() => document.body, '+');
 
-      expect(moved.x).toBeGreaterThan(start.x);
+      expect(moved.x).toBeLessThan(start.x);
       expect(zoomed.width).toBeLessThan(start.width);
     });
 
-    it("moves the image while one of the dialog's buttons is focused", async function () {
+    it("moves the selection while one of the dialog's buttons is focused", async function () {
       const { frame: start } = await cropWithKeys();
       const { frame: moved } = await cropWithKeysAt(
         (dialog) => dialog.querySelector('#editorCropDialogClose'),
         'ArrowLeft',
       );
 
-      expect(moved.x).toBeGreaterThan(start.x);
+      expect(moved.x).toBeLessThan(start.x);
     });
 
     it("keeps the layout's other shortcuts from acting behind the dialog", async function () {

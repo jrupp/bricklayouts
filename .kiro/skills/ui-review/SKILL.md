@@ -105,12 +105,10 @@ Reference markup: `#editLayerDialog` (`#layerNameField`) in `index.html`.
   `#mobileButtonX`, the layer panel and `#mobileLayersButton`).
 - **M3. Keyboard input inside a dialog stays in the dialog.** Arrow keys, +/−, Delete,
   Ctrl+Z and so on must not reach the layout behind it.
-- **M4. Arrow-key direction: UNDECIDED.** Arrow keys currently move the *content* in the
-  arrow's direction (→ moves the image right), the same as dragging it. In UAT S2-1 this
-  felt backwards, and the user still has to discuss it with Jessica. Until this rule is
-  updated, don't report arrow direction as a violation. If the change adds or alters
-  arrow-key handling, add it to **Needs visual check** and ask the user which direction
-  is decided.
+- **M4. Arrow keys move the selection, not the content.** In a crop or pan view, → moves
+  the selected region right over the image, so the image itself moves left. This is the
+  opposite of dragging. Report arrow keys that move the content the arrow's way as a
+  violation. *(UAT S2-1: the old direction felt backwards; decided with Jessica, Dec 2026.)*
 - **M5. Context menus become bottom sheets on small screens.** On desktop, a menu opens
   at the element that was clicked. At `max-width: 50rem` it must instead be a
   full-width sheet fixed to the bottom of the screen, so it is larger, easier to read
@@ -127,8 +125,8 @@ Reference markup: `#editLayerDialog` (`#layerNameField`) in `index.html`.
   pointer or touch point must not override the bottom-sheet position on small screens.
   Add this to **Needs visual check**: open the menu on a phone-sized screen and confirm it
   appears as a bottom sheet.
-  Known gaps, still to be converted: `#mocMenu` and `#fileOpenMenu` have no small-screen
-  rules. Don't copy them. If a change touches one of them, mention the gap.
+  Known gap, still to be converted: `#fileOpenMenu` has no small-screen rules. Don't copy
+  it. If a change touches it, mention the gap. (`#mocMenu` has been converted.)
   *(User direction, Dec 2026.)*
 - **M6. Viewport sizes:** dialogs and panels must fit a 375px-wide phone and a
   short landscape screen. Use `max-block-size` plus `scroll` for long content (see

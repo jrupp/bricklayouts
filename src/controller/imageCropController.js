@@ -36,8 +36,8 @@ export class ImageCropController {
       // leaves more of a phone's height for the image.
       const instructions = window.matchMedia?.('(pointer: coarse)').matches
         ? 'Drag to move the image and pinch to zoom. The highlighted region will be used.'
-        : 'Drag or use the arrow keys to move the image. Scroll, pinch or press + and - to '
-          + 'zoom. The highlighted region will be used.';
+        : 'Drag to move the image, or use the arrow keys to move the highlighted region. '
+          + 'Scroll, pinch or press + and - to zoom. The highlighted region will be used.';
 
       // Size the crop viewport to a reasonable fraction of the viewport.
       const viewportW = Math.min(720, Math.max(320, Math.floor(window.innerWidth * 0.7)));
@@ -261,29 +261,29 @@ export class ImageCropController {
           };
           app.canvas.addEventListener('wheel', onWheel, { passive: false });
 
-          // Interaction: keyboard. Arrow keys move the image the way a drag
-          // does, and + and - zoom about the selection's centre, wherever focus
-          // is in the dialog (see onWindowKeyDown). The canvas still takes focus
-          // when the dialog opens, for screen readers and so that Enter does not
-          // land on the X.
+          // Interaction: keyboard. Arrow keys move the selection over the image
+          // (so the image itself moves the opposite way), and + and - zoom about
+          // the selection's centre, wherever focus is in the dialog (see
+          // onWindowKeyDown). The canvas still takes focus when the dialog
+          // opens, for screen readers and so that Enter does not land on the X.
           app.canvas.tabIndex = 0;
           app.canvas.setAttribute('autofocus', '');
           app.canvas.setAttribute('aria-label', 'Image to crop. Use the arrow keys to move '
-            + 'it, and plus and minus to zoom.');
+            + 'the selection, and plus and minus to zoom.');
           handleImageKey = (e) => {
             const step = e.shiftKey ? 40 : 10;
             switch (e.key) {
               case 'ArrowLeft':
-                sprite.x -= step;
-                break;
-              case 'ArrowRight':
                 sprite.x += step;
                 break;
+              case 'ArrowRight':
+                sprite.x -= step;
+                break;
               case 'ArrowUp':
-                sprite.y -= step;
+                sprite.y += step;
                 break;
               case 'ArrowDown':
-                sprite.y += step;
+                sprite.y -= step;
                 break;
               case '+':
               case '=':
