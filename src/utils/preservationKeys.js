@@ -76,10 +76,12 @@ function readFresh(storage, key, now) {
  * - Checkout (localStorage, shared by every tab): restored when this load is a
  *   return from Stripe Checkout. Otherwise it may belong to another tab that is
  *   still at Stripe, so it is left alone unless it has gone stale.
- * - Both: the editor's scratch workspace is never what the user expects back,
- *   so a fresh editor payload always means any checkout one is dropped, even
- *   when the editor payload is a cloud reference that is itself not restored.
- *   The return flow then finds nothing to restore over the top.
+ * - Both, on a return from Stripe Checkout: the editor payload is this tab's own
+ *   layout, so it wins. A checkout started from inside the editor saves no
+ *   checkout payload, so one found alongside it was left by another tab, and it
+ *   is dropped so that the return flow finds nothing to restore over the top.
+ *   That holds even when the editor payload is a cloud reference that is itself
+ *   not restored. On any other load the checkout payload is left alone, as above.
  *
  * Storage access itself throws in some privacy modes, which counts as nothing to
  * restore. Reading the `sessionStorage` and `localStorage` globals to pass them

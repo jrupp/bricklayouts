@@ -113,18 +113,18 @@ describe('Feature: preservation-keys', () => {
     });
 
     it('prefers the editor payload when a checkout was started from inside the editor', () => {
-      // The checkout payload is the editor's scratch workspace; the user's real
-      // layout is the one the editor set aside.
+      // Leaving for Stripe from the editor saves no checkout payload, so this one
+      // was left by another tab. This tab's layout is the one the editor set aside.
       session.setItem(EDITOR_LAYOUT_KEY, localPayload());
       local.setItem(CHECKOUT_LAYOUT_KEY, localPayload());
 
       expect(take('?session_id=cs_test_1'))
         .toEqual({ storage: session, key: EDITOR_LAYOUT_KEY, kind: 'editor' });
-      // Otherwise the return flow would restore the scratch over the top.
+      // Otherwise the return flow would restore the other tab's layout over the top.
       expect(local.getItem(CHECKOUT_LAYOUT_KEY)).toBeNull();
     });
 
-    it('never restores the editor scratch when the editor had a cloud layout open', () => {
+    it('restores no other tab\'s layout when the editor had a cloud layout open', () => {
       session.setItem(EDITOR_LAYOUT_KEY, cloudPayload());
       local.setItem(CHECKOUT_LAYOUT_KEY, localPayload());
 
