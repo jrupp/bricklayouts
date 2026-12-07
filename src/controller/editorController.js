@@ -58,6 +58,13 @@ export class EditorController {
   constructor(layoutController, isAdmin=false) {
     /** @type {LayoutController} */
     this.layoutController = layoutController;
+    /**
+     * The crop selector on screen, or null. reset() cancels it, and a crop that
+     * settles after a reset is ignored rather than acted on. Not private, as
+     * specs build bare instances with Object.create() and still call reset().
+     * @type {?import('./imageCropController.js').ImageCropController}
+     */
+    this._crop = null;
     /** @type {boolean} */
     this.isAdmin = isAdmin;
     /** @type {?Texture} */
@@ -475,6 +482,8 @@ export class EditorController {
     if (connectionsList) connectionsList.innerHTML = '';
 
     document.getElementById('editorSizeDialog')?.remove();
+    this._crop?.cancel();
+    this._crop = null;
     document.getElementById('editorCropDialog')?.remove();
     document.getElementById('editorExitDialog')?.remove();
     const connectionEditor = document.getElementById('connectionEditor');
@@ -641,7 +650,15 @@ export class EditorController {
 
       if (this.texture && !aspectMatches(this.texture.width, this.texture.height, pixelWidth, pixelHeight)) {
         const { ImageCropController } = await import('./imageCropController.js');
-        const cropped = await new ImageCropController().show(this.texture, pixelWidth, pixelHeight);
+        const crop = new ImageCropController();
+        this._crop = crop;
+        const cropped = await crop.show(this.texture, pixelWidth, pixelHeight);
+        if (this._crop !== crop) {
+          // The editor was reset (left) while cropping. Exiting again would
+          // clear and restore the layout a second time.
+          return;
+        }
+        this._crop = null;
         if (!cropped) {
           this.layoutController.exitEditorMode();
           return;

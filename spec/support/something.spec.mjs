@@ -5393,6 +5393,72 @@ describe("LayoutController", function() {
     });
 
     describe("onKeyDown", function() {
+        describe("while a dialog is open", function() {
+            let dialog;
+
+            beforeEach(function() {
+                dialog = document.createElement('dialog');
+                dialog.innerHTML = '<p>Behind me is the layout</p><button>Yes</button>';
+                document.body.appendChild(dialog);
+                dialog.show();
+            });
+
+            afterEach(function() {
+                dialog.remove();
+                // Should a key get through, keep it from leaking into other specs:
+                // a held Space turns every later drag into a pan.
+                window.layoutController.isSpaceDown = false;
+                LayoutController.selectComponent(null);
+            });
+
+            const press = (key, options = {}) => {
+                const event = new KeyboardEvent('keydown', {
+                    key, bubbles: true, cancelable: true, ...options,
+                });
+                window.layoutController.onKeyDown(event);
+                return event;
+            };
+
+            it("does not undo, delete or pan the layout behind it", function() {
+                const layoutController = window.layoutController;
+                const currentLayer = layoutController.currentLayer;
+                const trackData = layoutController.trackData.bundles[0].assets
+                    .find((a) => a.alias == "railStraight9V");
+                const component = new Component(trackData, new Pose(100, 100, 0), currentLayer, {});
+                currentLayer.addChild(component);
+                LayoutController.selectComponent(component);
+                spyOn(layoutController.undoManager, 'undo');
+                const { x, y } = layoutController.workspace;
+
+                press('z', { ctrlKey: true });
+                press('Delete');
+                press('ArrowLeft');
+
+                expect(layoutController.undoManager.undo).not.toHaveBeenCalled();
+                expect(component.parent).toBe(currentLayer);
+                expect(LayoutController.selectedComponent).toBe(component);
+                expect(layoutController.workspace.x).toBe(x);
+                expect(layoutController.workspace.y).toBe(y);
+            });
+
+            it("leaves Space to press the dialog's buttons", function() {
+                const event = press(' ', { code: 'Space' });
+
+                expect(event.defaultPrevented).toBeFalse();
+                expect(window.layoutController.isSpaceDown).toBeFalsy();
+            });
+
+            it("acts on the layout again once the dialog has closed", function() {
+                const layoutController = window.layoutController;
+                spyOn(layoutController.undoManager, 'undo');
+                dialog.close();
+
+                press('z', { ctrlKey: true });
+
+                expect(layoutController.undoManager.undo).toHaveBeenCalled();
+            });
+        });
+
         describe("PageDown key", function() {
             it("should call preventDefault when PageDown is pressed with selected component", function() {
                 const layoutController = window.layoutController;

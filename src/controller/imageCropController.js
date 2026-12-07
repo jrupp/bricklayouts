@@ -21,6 +21,23 @@ import { Application, Container, Graphics, Rectangle, Sprite, Texture } from '..
  */
 export class ImageCropController {
   /**
+   * Cancels the dialog that show() put up, or does nothing if there is none.
+   * @type {function(): void}
+   */
+  #cancel = () => {};
+
+  /**
+   * Takes the dialog down straight away, as a cancel, and frees what it holds.
+   * For a caller abandoning the crop, such as the editor being reset. Just
+   * removing the dialog fires no close event, which would leave its PixiJS
+   * application, and that application's WebGL context, running. A no-op once
+   * the dialog has gone.
+   */
+  cancel() {
+    this.#cancel();
+  }
+
+  /**
    * @param {Texture} sourceTexture
    * @param {number} targetW  Target pixel width for the resulting texture.
    * @param {number} targetH  Target pixel height for the resulting texture.
@@ -130,6 +147,11 @@ export class ImageCropController {
       // Registered before the dialog opens so that BeerCSS closing it on its own
       // also settles, rather than leaving the caller waiting on a closed dialog.
       dialog.addEventListener('close', settle, { once: true });
+      // Even a crop already chosen, but still waiting on BeerCSS to close.
+      this.#cancel = () => {
+        outcome = null;
+        settle();
+      };
 
       const finish = (result) => {
         if (disposed || closing) return;

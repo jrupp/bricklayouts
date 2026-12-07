@@ -38,6 +38,14 @@ export function validateSerializedMoc(moc) {
     && !(typeof moc.onbp === 'string' && /^#[0-9A-F]{6}$/i.test(moc.onbp))) {
     return false;
   }
+  // Unlike `onbp`, `color` is downloaded as the number it is held as in memory,
+  // so both forms are accepted. Only #RRGGBB strings: _processAssetMetadata
+  // reads the hex digits as a number, which would misread #RGB.
+  if (moc.color !== undefined
+    && !(typeof moc.color === 'string' && /^#[0-9A-F]{6}$/i.test(moc.color))
+    && !(Number.isInteger(moc.color) && moc.color >= 0 && moc.color <= 0xFFFFFF)) {
+    return false;
+  }
   if (moc.connections === undefined) {
     return true;
   }

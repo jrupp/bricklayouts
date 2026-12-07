@@ -3782,6 +3782,14 @@ export class LayoutController {
    * @param {KeyboardEvent} event The keydown event
    */
   onKeyDown(event) {
+    // A dialog's keys belong to it: none of these shortcuts should act on the
+    // layout behind it (Ctrl+Z, Delete...), and Space must still press a focused
+    // button rather than being prevented for panning. Checked for any open
+    // dialog, not the event's target, because clicking a dialog's text moves
+    // focus to the body. The dialog's own handling, Escape included, is untouched.
+    if (document.querySelector('dialog[open]')) {
+      return;
+    }
     this.hideFileMenu();
     this._hideMocMenu();
     if (!this.readOnly) {

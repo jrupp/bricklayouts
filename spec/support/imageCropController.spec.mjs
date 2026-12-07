@@ -274,13 +274,19 @@ describe("ImageCropController", function () {
         );
 
         // Left the editor while open, which removes it without closing it.
-        new ImageCropController().show(texture, 32, 32);
-        (await waitForOpenDialog()).remove();
+        const abandoned = new ImageCropController().show(texture, 32, 32);
+        const detached = await waitForOpenDialog();
+        detached.remove();
         document.body.dispatchEvent(
           new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }),
         );
 
         expect(reachedWindow).toEqual(['ArrowUp', 'ArrowDown']);
+
+        // Removal fires no close, so close it here to destroy its application
+        // rather than leave its ticker and WebGL context to later specs.
+        detached.dispatchEvent(new Event('close'));
+        await abandoned;
       } finally {
         window.removeEventListener('keydown', onWindowKey);
       }
@@ -362,5 +368,62 @@ describe("ImageCropController", function () {
     // ui() toggles, so calling it here would have opened the dialog.
     expect(window.ui).not.toHaveBeenCalled();
     expect(document.getElementById('editorCropDialog')).toBeNull();
+  });
+
+  describe("cancel", function () {
+    it("takes the dialog down as a cancel and destroys its application", async function () {
+      const destroy = spyOn(Application.prototype, 'destroy').and.callThrough();
+      const crop = new ImageCropController();
+      const pending = crop.show(texture, 32, 32);
+      await waitForOpenDialog();
+
+      crop.cancel();
+
+      expect(await pending).toBeNull();
+      expect(document.getElementById('editorCropDialog')).toBeNull();
+      expect(destroy).toHaveBeenCalled();
+    });
+
+    it("cancels a crop that was chosen but has not finished closing", async function () {
+      const crop = new ImageCropController();
+      const pending = crop.show(texture, 32, 32);
+      (await waitForOpenDialog()).querySelector('#editorCropDialogConfirm').click();
+
+      crop.cancel();
+
+      expect(await pending).toBeNull();
+    });
+
+    it("lets keys reach the layout again", async function () {
+      const reachedWindow = [];
+      const onWindowKey = (event) => reachedWindow.push(event.key);
+      window.addEventListener('keydown', onWindowKey);
+      try {
+        const crop = new ImageCropController();
+        const pending = crop.show(texture, 32, 32);
+        await waitForOpenDialog();
+        crop.cancel();
+        await pending;
+
+        document.body.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }),
+        );
+
+        expect(reachedWindow).toEqual(['ArrowUp']);
+      } finally {
+        window.removeEventListener('keydown', onWindowKey);
+      }
+    });
+
+    it("does nothing when there is no dialog to cancel", async function () {
+      const crop = new ImageCropController();
+      expect(() => crop.cancel()).not.toThrow();
+
+      const pending = crop.show(texture, 32, 32);
+      (await waitForOpenDialog()).querySelector('#editorCropDialogCancel').click();
+      await pending;
+
+      expect(() => crop.cancel()).not.toThrow();
+    });
   });
 });

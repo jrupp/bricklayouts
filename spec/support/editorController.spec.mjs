@@ -3,6 +3,7 @@
  */
 
 import { EditorController } from "../../src/controller/editorController.js";
+import { ImageCropController } from "../../src/controller/imageCropController.js";
 import { Assets } from "../../src/pixi.mjs";
 import { PolarVector } from "../../src/model/polarVector.js";
 
@@ -1491,6 +1492,97 @@ describe("EditorController", function () {
 
       expect(texture.destroy).toHaveBeenCalled();
       expect(Assets.cache.has(alias)).toBeFalse();
+    });
+  });
+
+  describe("cropping a new image", function () {
+    const alias = 'newComponentCropped';
+    let controller;
+    let layoutController;
+    let fixture;
+    let finishCrop;
+
+    beforeEach(function () {
+      spyOn(console, 'log');
+      fixture = createEditorDom();
+      // A real Component needs a live renderer and layout layer.
+      spyOn(EditorController.prototype, '_createEditorComponent')
+        .and.callFake(function () {
+          this.newComp = {
+            baseData: this.baseData,
+            connections: [],
+            sprite: { scale: { x: 1 }, setSize: () => {} },
+            destroy: () => {},
+          };
+        });
+      if (!window.ui) {
+        window.ui = () => {};
+      }
+      spyOn(window, 'ui').and.stub();
+      // Stands in for the dialog, which needs a real renderer; the crop
+      // controller's own specs cover what cancel() does to it.
+      spyOn(ImageCropController.prototype, 'show').and.callFake(
+        () => new Promise((resolve) => { finishCrop = resolve; }),
+      );
+      spyOn(ImageCropController.prototype, 'cancel').and.callFake(() => finishCrop(null));
+      layoutController = createFakeLayoutController();
+      layoutController.exitEditorMode = jasmine.createSpy('exitEditorMode');
+      controller = new EditorController(layoutController, false);
+      controller.currentAlias = alias;
+      controller.baseData.alias = alias;
+    });
+
+    afterEach(function () {
+      try {
+        controller?.reset();
+      } finally {
+        // Even when setup failed part way, so its DOM cannot reach later specs.
+        Assets.cache.remove(alias);
+        fixture.remove();
+        document.getElementById('editorSizeDialog')?.remove();
+      }
+    });
+
+    const settled = () => new Promise((resolve) => { setTimeout(resolve, 0); });
+
+    /** Asks for a 4x2 stud MOC from a square image, then waits for the crop. */
+    async function startCrop() {
+      controller.show({ width: 32, height: 32, destroy: () => {} });
+      document.getElementById('editorSizeWidth').value = '4';
+      document.getElementById('editorSizeHeight').value = '2';
+      document.getElementById('editorSizeDialogConfirm').click();
+      for (let i = 0; i < 100 && !ImageCropController.prototype.show.calls.any(); i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await settled();
+      }
+      expect(ImageCropController.prototype.show).toHaveBeenCalled();
+    }
+
+    it("leaves the editor when the crop is cancelled", async function () {
+      await startCrop();
+
+      finishCrop(null);
+      await settled();
+
+      expect(layoutController.exitEditorMode).toHaveBeenCalledTimes(1);
+    });
+
+    it("cancels the crop when the editor is reset", async function () {
+      await startCrop();
+
+      controller.reset();
+
+      expect(ImageCropController.prototype.cancel).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not leave the editor a second time for a crop its reset cancelled", async function () {
+      await startCrop();
+
+      controller.reset();
+      await settled();
+
+      expect(layoutController.exitEditorMode).not.toHaveBeenCalled();
+      expect(document.getElementById('componentEditor').classList.contains('hidden')).toBeTrue();
     });
   });
 });
