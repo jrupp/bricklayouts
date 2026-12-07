@@ -11864,7 +11864,8 @@ describe("LayoutController", function() {
 
             // _openLocalFile builds its own <input type="file">; hand it one we
             // control so the change event can be driven from the spec.
-            const fakeInput = { type: '', accept: '', onchange: null, onerror: null, click() {} };
+            const fakeInput = document.createElement('input');
+            spyOn(fakeInput, 'click');
             const createSpy = spyOn(document, 'createElement').and.callFake((tag) => {
                 if (tag === 'input') {
                     return fakeInput;
@@ -11882,17 +11883,76 @@ describe("LayoutController", function() {
                 importDone();
             });
 
-            fakeInput.files = [new File(
+            const transfer = new DataTransfer();
+            transfer.items.add(new File(
                 [JSON.stringify(layout)],
                 'layout.json',
                 { type: 'application/json' }
-            )];
-            fakeInput.onchange();
+            ));
+            fakeInput.files = transfer.files;
+            fakeInput.dispatchEvent(new Event('change'));
             await waitForImport;
 
             expect(imported.mocs.length).toBe(1);
             expect(imported.mocs[0].alias).toBe('forged');
             expect('mocId' in imported.mocs[0]).toBeFalse();
+        });
+    });
+
+    describe("_showFilePicker", function () {
+        let input;
+
+        beforeEach(function () {
+            input = document.createElement('input');
+            input.type = 'file';
+            spyOn(input, 'click');
+        });
+
+        afterEach(function () {
+            input.remove();
+        });
+
+        it("keeps the input in the page, hidden, while the picker is open", function () {
+            LayoutController._showFilePicker(input);
+
+            expect(input.click).toHaveBeenCalled();
+            expect(input.isConnected).toBeTrue();
+            expect(input.hidden).toBeTrue();
+        });
+
+        it("removes the input once a file is chosen", function () {
+            LayoutController._showFilePicker(input);
+            input.dispatchEvent(new Event('change'));
+
+            expect(input.isConnected).toBeFalse();
+        });
+
+        it("removes the input when the picker is cancelled", function () {
+            LayoutController._showFilePicker(input);
+            input.dispatchEvent(new Event('cancel'));
+
+            expect(input.isConnected).toBeFalse();
+        });
+
+        it("removes an input left behind by an earlier picker", function () {
+            const old = document.createElement('input');
+            old.type = 'file';
+            spyOn(old, 'click');
+            LayoutController._showFilePicker(old);
+
+            LayoutController._showFilePicker(input);
+
+            expect(old.isConnected).toBeFalse();
+            expect(input.isConnected).toBeTrue();
+        });
+
+        it("still runs the onchange handler after the input is removed", function () {
+            const onchange = jasmine.createSpy('onchange');
+            input.onchange = onchange;
+            LayoutController._showFilePicker(input);
+            input.dispatchEvent(new Event('change'));
+
+            expect(onchange).toHaveBeenCalled();
         });
     });
 });

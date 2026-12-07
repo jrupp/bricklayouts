@@ -3961,9 +3961,7 @@ export class LayoutController {
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = 'image/png,image/jpeg,image/gif,image/webp';
-    LayoutController._attachPickerDebug(input, 'openImageForEditor');
     input.onchange = async () => {
-      console.log('[picker-debug] openImageForEditor: onchange handler running');
       if (input.files.length !== 1) {
         showSnackbar('Please select a single image file', 'error');
         return;
@@ -3975,7 +3973,6 @@ export class LayoutController {
       } = await import('../utils/imageValidation.js');
 
       const validation = validateImageFile(file);
-      console.log('[picker-debug] openImageForEditor: validation', validation);
       if (!validation.ok) {
         showSnackbar(validation.reason, 'error');
         return;
@@ -3991,7 +3988,6 @@ export class LayoutController {
       }
 
       const magic = checkMagicBytes(buffer);
-      console.log('[picker-debug] openImageForEditor: magic', magic, 'file.type', file.type);
       if (!magic.ok || magic.mime !== file.type) {
         showSnackbar('File does not appear to be a valid image', 'error');
         return;
@@ -4030,18 +4026,15 @@ export class LayoutController {
         return;
       }
 
-      console.log('[picker-debug] openImageForEditor: decoded', bitmap.width, bitmap.height);
       const texture = Texture.from(bitmap);
       const editor = await this._openNewMocEditor(texture, isAdmin);
-      console.log('[picker-debug] openImageForEditor: editor opened', !!editor);
       if (!editor) {
         texture.destroy(true);
         return;
       }
       editor.show(texture);
     };
-    console.log('[picker-debug] openImageForEditor: calling input.click()');
-    input.click();
+    LayoutController._showFilePicker(input);
   }
 
   /**
@@ -4170,23 +4163,16 @@ export class LayoutController {
     let input = document.createElement('input');
     input.type = 'file';
     input.accept = '.json,application/json';
-    LayoutController._attachPickerDebug(input, 'openLocalFile');
     input.onchange = _ => {
-      console.log('[picker-debug] openLocalFile: onchange handler running');
       if (input.files.length > 1) {
         console.error("Only one file at a time");
         // TODO: Show an error, only one file at a time
         return;
       }
       const file = input.files[0];
-      console.log('[picker-debug] openLocalFile: type check', {
-        hasFile: !!file, type: file?.type, passes: file?.type === 'application/json',
-      });
       if (file && file.type === 'application/json') {
         const reader = new FileReader();
         reader.onload = async _ => {
-          console.log('[picker-debug] openLocalFile: reader.onload, length',
-            reader.result?.length);
           try {
             /** @type {SerializedLayout} */
             const data = JSON.parse(reader.result);
@@ -4220,55 +4206,31 @@ export class LayoutController {
           }
         };
         reader.onerror = (e) => {
-          console.error('[picker-debug] openLocalFile: reader.onerror', reader.error, e);
+          console.error(e);
           // TODO: Show an error message to user
         };
-        console.log('[picker-debug] openLocalFile: calling readAsText');
         reader.readAsText(file);
-      } else {
-        console.log('[picker-debug] openLocalFile: type check failed, doing nothing');
       }
     };
-    console.log('[picker-debug] openLocalFile: calling input.click()');
-    input.click();
+    LayoutController._showFilePicker(input);
   }
 
   /**
-   * TEMPORARY: logs file picker events to debug iOS 27 pickers doing nothing.
-   * Also logs uncaught errors once per page load.
+   * Opens the native picker for a file input. The input is kept in the page,
+   * hidden, until the picker closes: iOS 27 Safari can garbage-collect a
+   * detached input while its picker is open, and then never fires `change`.
    * @param {HTMLInputElement} input
-   * @param {string} tag Which picker this is
    * @private
    */
-  static _attachPickerDebug(input, tag) {
-    if (typeof input?.addEventListener !== 'function') {
-      return;
-    }
-    const log = (msg, extra) => console.log(`[picker-debug] ${tag}: ${msg}`, extra ?? '');
-    const describeFiles = () => Array.from(input.files ?? []).map((f) => ({
-      name: f.name, type: f.type, size: f.size,
-    }));
-    input.addEventListener('input', () => log('input event', describeFiles()));
-    input.addEventListener('change', () => log('change event', describeFiles()));
-    input.addEventListener('cancel', () => log('cancel event'));
-    window.addEventListener('focus', () => log('window focus (picker closed?)'), { once: true });
-    if (!LayoutController._pickerDebugGlobal) {
-      LayoutController._pickerDebugGlobal = true;
-      const glog = (msg, extra) => console.log(`[picker-debug] ${msg}`, extra ?? '');
-      document.addEventListener('visibilitychange', () => {
-        glog(`visibility ${document.visibilityState}`);
-      });
-      window.addEventListener('pagehide', (e) => glog('pagehide', { persisted: e.persisted }));
-      window.addEventListener('pageshow', (e) => glog('pageshow', { persisted: e.persisted }));
-      window.addEventListener('error', (e) => {
-        console.error('[picker-debug] window error', e.message, e.filename, e.lineno, e.error);
-      });
-      window.addEventListener('unhandledrejection', (e) => {
-        console.error('[picker-debug] unhandled rejection', e.reason);
-      });
-      const nav = performance.getEntriesByType?.('navigation')?.[0];
-      console.log('[picker-debug] page load type', nav?.type);
-    }
+  static _showFilePicker(input) {
+    document.querySelectorAll('input[data-file-picker]').forEach((old) => old.remove());
+    input.hidden = true;
+    input.dataset.filePicker = '';
+    const remove = () => input.remove();
+    input.addEventListener('change', remove, { once: true });
+    input.addEventListener('cancel', remove, { once: true });
+    document.body.appendChild(input);
+    input.click();
   }
 
   /**
