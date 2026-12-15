@@ -16,7 +16,7 @@ npm start            # starts local dev server
 npx jasmine-browser-runner runSpecs --config=spec/support/jasmine-browser.ci.mjs
 ```
 
-- ~1076 specs, completes in ~6-9 seconds
+- ~1417 specs, completes in ~9-12 seconds
 - A WebGL patch is applied during CI for PixiJS v8 headless Chrome support
 
 ## Code style
@@ -24,6 +24,7 @@ npx jasmine-browser-runner runSpecs --config=spec/support/jasmine-browser.ci.mjs
 - Follow [AirBnB JavaScript style guide](https://github.com/airbnb/javascript)
 - ES modules (`import`/`export`), not CommonJS (`require`)
 - 2-space indentation, semicolons required
+- 100-character line length. Avoid having lines of code that are longer than 100 characters (including whitespace)
 - Blank lines must not contain spaces or tabs
 
 ## Project structure
@@ -45,6 +46,7 @@ PixiJS v8 (rendering), Jasmine (testing), Tabulator (tables), RBush (spatial ind
 - Tests should verify proper calls are made OR final observable state — do not write static code analysis tests
 - If testing internal calls becomes too complex with mocks, test final observable state instead
 - Keep changes minimal in scope
+- After changing UI (`index.html`, `styles.css`, or dialogs/menus built in JS), run the `ui-review` skill before reporting the work as done
 - Consider browser compatibility: desktop Chrome/Firefox/Safari/Edge, mobile Safari (iOS), mobile Chrome (iOS/Android)
 - The Visual Viewport API handles iOS Chrome rotation — see `layoutController.js` `initWindowEvents()`
 - API Gateway Cognito authorizer expects ID tokens, not access tokens
