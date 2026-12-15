@@ -9,10 +9,19 @@ import { Application, Container, Graphics, Rectangle, Sprite, Texture } from '..
  */
 
 /**
+ * Screens on which the crop dialog fills the whole screen: phones held upright
+ * (narrow) or on their side (short).
+ * @type {string}
+ */
+export const FULL_SCREEN_QUERY = '(max-width: 600px), (max-height: 480px)';
+
+/**
  * Modal, single-use crop selector. Shown when the user's requested component
  * dimensions don't match the source image aspect ratio. The selection
- * rectangle is fixed in size (aspect ratio matches the target); the user pans
- * and zooms the image behind it to choose the region.
+ * rectangle is fixed in size (aspect ratio matches the target); the user pans,
+ * zooms and rotates the image behind it to choose the region. Rotation is a
+ * slider of -45 to 45 degrees in 1 degree steps, plus buttons that turn the
+ * image a quarter turn either way.
  *
  * Load lazily via dynamic import — the module is only fetched when a crop is
  * actually needed.
@@ -47,21 +56,34 @@ export class ImageCropController {
     return new Promise((resolve) => {
       const dialog = document.createElement('dialog');
       dialog.id = 'editorCropDialog';
-      dialog.className = 'no-padding border surface-container-high small-round';
+      // On a phone, upright or on its side, the dialog fills the screen so the
+      // image gets all the room there is.
+      const fullScreen = !!window.matchMedia?.(FULL_SCREEN_QUERY).matches;
+      dialog.className = fullScreen
+        ? 'no-padding surface-container-high max'
+        : 'no-padding border surface-container-high small-round';
 
       // Touch screens have no keyboard or wheel to mention, and the shorter text
       // leaves more of a phone's height for the image.
       const instructions = window.matchMedia?.('(pointer: coarse)').matches
-        ? 'Drag to move the image and pinch to zoom. The highlighted region will be used.'
+        ? 'Drag to move the image and pinch to zoom. Use the slider and buttons to rotate. '
+          + 'The highlighted region will be used.'
         : 'Drag to move the image, or use the arrow keys to move the highlighted region. '
-          + 'Scroll, pinch or press + and - to zoom. The highlighted region will be used.';
+          + 'Scroll, pinch or press + and - to zoom. Use the slider and buttons to rotate. '
+          + 'The highlighted region will be used.';
 
-      // Size the crop viewport to a reasonable fraction of the viewport.
-      const viewportW = Math.min(720, Math.max(320, Math.floor(window.innerWidth * 0.7)));
+      // Size the crop viewport to a reasonable fraction of the viewport, or, full
+      // screen, to its whole width less the content's 0.5rem padding either side.
+      const contentPadding = 16;
+      const viewportW = fullScreen
+        ? Math.max(160, window.innerWidth - contentPadding)
+        : Math.min(720, Math.max(320, Math.floor(window.innerWidth * 0.7)));
 
+      const headerRound = fullScreen ? 'no-round' : 'top-round small-round';
       dialog.innerHTML = `
         <div>
-          <header class="fill top-round small-round small-padding right-padding" style="min-block-size: 3.2rem;">
+          <header class="fill ${headerRound} small-padding right-padding"
+            style="min-block-size: 3.2rem;">
             <nav>
               <h6 class="max">Select Region</h6>
               <button class="circle medium transparent" id="editorCropDialogClose">
@@ -74,6 +96,31 @@ export class ImageCropController {
               style="max-inline-size: ${viewportW}px;"></p>
             <div id="editorCropCanvasHost" style="margin-top: 0.5rem; width: ${viewportW}px;
               height: 0; touch-action: none; overflow: hidden;"></div>
+            <div id="editorCropRotate" style="width: ${viewportW}px; margin-top: 0.5rem;">
+              <nav class="no-margin">
+                <label class="slider" style="flex: 1;">
+                  <input type="range" id="editorCropAngle" min="-45" max="45" step="1" value="0"
+                    aria-label="Straighten, in degrees">
+                  <span></span>
+                </label>
+                <span class="extra-text" id="editorCropAngleValue"
+                  style="min-inline-size: 3.5rem; text-align: end;">0°</span>
+              </nav>
+              <nav class="no-margin center-align">
+                <button class="border small-round extra extra-text" id="editorCropRotateLeft"
+                  aria-label="Rotate 90 degrees left">
+                  <i class="large">rotate_left</i><span>90°</span>
+                </button>
+                <button class="border small-round extra extra-text" id="editorCropRotateReset"
+                  aria-label="Reset rotation">
+                  <span>Reset</span>
+                </button>
+                <button class="border small-round extra extra-text" id="editorCropRotateRight"
+                  aria-label="Rotate 90 degrees right">
+                  <i class="large">rotate_right</i><span>90°</span>
+                </button>
+              </nav>
+            </div>
           </div>
           <hr>
           <nav class="no-padding no-space no-margin">
@@ -87,14 +134,17 @@ export class ImageCropController {
 
       // The dialog is laid out (though hidden) once attached, so the space its
       // header, text and buttons take can be measured with the canvas host still
-      // empty. The image gets what is left of the dialog's 80% maximum height.
-      const dialogChrome = dialog.offsetHeight;
-      const viewportH = Math.min(
-        540,
-        Math.max(160, Math.floor(window.innerHeight * 0.8) - dialogChrome),
-      );
+      // empty. The image gets what is left of the dialog's 80% maximum height,
+      // or of the whole screen. A full-screen dialog is always the screen's
+      // height, so its content is measured instead, plus any border.
+      const dialogChrome = dialog.firstElementChild.offsetHeight
+        + (dialog.offsetHeight - dialog.clientHeight);
+      const viewportH = fullScreen
+        ? Math.max(160, window.innerHeight - dialogChrome)
+        : Math.min(540, Math.max(160, Math.floor(window.innerHeight * 0.8) - dialogChrome));
       const host = dialog.querySelector('#editorCropCanvasHost');
       host.style.height = `${viewportH}px`;
+      const angleInput = dialog.querySelector('#editorCropAngle');
 
       // eslint-disable-next-line no-undef
       const closeDialog = () => ui('#editorCropDialog');
@@ -125,7 +175,8 @@ export class ImageCropController {
           return;
         }
         if (e.key === 'Escape') return;
-        if (handleImageKey(e)) e.preventDefault();
+        // The angle slider keeps its own arrow keys, for 1 degree steps.
+        if (e.target !== angleInput && handleImageKey(e)) e.preventDefault();
         e.stopPropagation();
       };
       window.addEventListener('keydown', onWindowKeyDown, true);
@@ -200,26 +251,60 @@ export class ImageCropController {
           }
           const selX = (viewportW - selW) / 2;
           const selY = (viewportH - selH) / 2;
+          const selCX = selX + selW / 2;
+          const selCY = selY + selH / 2;
 
-          // Minimum sprite scale keeps the selection covered by the image.
-          const minScale = Math.max(selW / sourceTexture.width, selH / sourceTexture.height);
-          // At scale s the selection covers selW/s x selH/s source pixels, so
-          // capping s at the selection's shorter side keeps both at least one
-          // pixel; any further and the crop could not keep the selection's shape.
-          const maxScale = Math.max(minScale, Math.min(Math.max(minScale * 20, 1), selW, selH));
+          // Rotation turns the image layer about the selection's centre. The
+          // sprite is placed, panned, zoomed and clamped in the layer's own
+          // frame, where the image is upright and the selection is turned the
+          // other way. With no rotation that frame is the viewport's.
+          imageLayer.position.set(selCX, selCY);
+          imageLayer.pivot.set(selCX, selCY);
+          let quarterTurns = 0;
+          let fineAngle = 0;
+          let cos = 1;
+          let sin = 0;
+          // Half the size of the upright box around the turned selection, in
+          // the layer's frame. The image, also upright there, covers the
+          // selection exactly when it covers this box.
+          let halfW = selW / 2;
+          let halfH = selH / 2;
+          let minScale = 1;
+          let maxScale = 1;
+          const updateBounds = () => {
+            halfW = (selW / 2) * Math.abs(cos) + (selH / 2) * Math.abs(sin);
+            halfH = (selW / 2) * Math.abs(sin) + (selH / 2) * Math.abs(cos);
+            // Minimum sprite scale keeps the selection covered by the image.
+            minScale = Math.max(
+              (halfW * 2) / sourceTexture.width,
+              (halfH * 2) / sourceTexture.height,
+            );
+            // At scale s the selection covers selW/s x selH/s source pixels, so
+            // capping s at the selection's shorter side keeps both at least one
+            // pixel; any further and the crop could not keep the selection's shape.
+            maxScale = Math.max(minScale, Math.min(Math.max(minScale * 20, 1), selW, selH));
+          };
+          updateBounds();
+          // A viewport point, or a move across the viewport, in the layer's frame.
+          const toLayerDelta = (dx, dy) => ({ x: dx * cos + dy * sin, y: dy * cos - dx * sin });
+          const toLayer = (x, y) => {
+            const d = toLayerDelta(x - selCX, y - selCY);
+            return { x: selCX + d.x, y: selCY + d.y };
+          };
+
           let scale = minScale;
           sprite.scale.set(scale);
           // Center the image over the selection initially.
-          sprite.x = selX + selW / 2 - (sourceTexture.width * scale) / 2;
-          sprite.y = selY + selH / 2 - (sourceTexture.height * scale) / 2;
+          sprite.x = selCX - (sourceTexture.width * scale) / 2;
+          sprite.y = selCY - (sourceTexture.height * scale) / 2;
 
           const clampSprite = () => {
             const w = sourceTexture.width * sprite.scale.x;
             const h = sourceTexture.height * sprite.scale.y;
-            const minX = selX + selW - w;
-            const minY = selY + selH - h;
-            const maxX = selX;
-            const maxY = selY;
+            const minX = selCX + halfW - w;
+            const minY = selCY + halfH - h;
+            const maxX = selCX - halfW;
+            const maxY = selCY - halfH;
             sprite.x = Math.min(maxX, Math.max(minX, sprite.x));
             sprite.y = Math.min(maxY, Math.max(minY, sprite.y));
           };
@@ -247,8 +332,9 @@ export class ImageCropController {
           };
           const onMove = (e) => {
             if (!dragging) return;
-            sprite.x += e.clientX - lastX;
-            sprite.y += e.clientY - lastY;
+            const d = toLayerDelta(e.clientX - lastX, e.clientY - lastY);
+            sprite.x += d.x;
+            sprite.y += d.y;
             lastX = e.clientX;
             lastY = e.clientY;
             clampSprite();
@@ -263,9 +349,10 @@ export class ImageCropController {
           app.canvas.addEventListener('pointercancel', onUp);
           app.canvas.addEventListener('pointerleave', onUp);
 
-          // Zooms by the given factor, keeping the image point under (cx, cy) in
+          // Zooms by the given factor, keeping the image point under (vx, vy) in
           // the viewport where it is.
-          const zoomAt = (cx, cy, factor) => {
+          const zoomAt = (vx, vy, factor) => {
+            const { x: cx, y: cy } = toLayer(vx, vy);
             const imgX = (cx - sprite.x) / sprite.scale.x;
             const imgY = (cy - sprite.y) / sprite.scale.y;
             scale = Math.min(maxScale, Math.max(minScale, sprite.scale.x * factor));
@@ -274,6 +361,35 @@ export class ImageCropController {
             sprite.y = cy - imgY * scale;
             clampSprite();
           };
+
+          // Interaction: rotate. Turning keeps the image point at the
+          // selection's centre where it is, and keeps the zoom the same amount
+          // past the least that covers the selection, so the image zooms in as
+          // it tilts and back out as it straightens.
+          const angleValue = dialog.querySelector('#editorCropAngleValue');
+          const setRotation = (turns, degrees) => {
+            const zoom = sprite.scale.x / minScale;
+            quarterTurns = ((turns % 4) + 4) % 4;
+            fineAngle = Math.max(-45, Math.min(45, Math.round(degrees)));
+            const radians = ((quarterTurns * 90 + fineAngle) * Math.PI) / 180;
+            // Exact at quarter turns, where cos or sin would otherwise be ~1e-16.
+            cos = Math.abs(Math.cos(radians)) < 1e-12 ? 0 : Math.cos(radians);
+            sin = Math.abs(Math.sin(radians)) < 1e-12 ? 0 : Math.sin(radians);
+            imageLayer.rotation = radians;
+            updateBounds();
+            const target = Math.min(maxScale, Math.max(minScale, minScale * zoom));
+            zoomAt(selCX, selCY, target / sprite.scale.x);
+            angleInput.value = String(fineAngle);
+            angleValue.textContent = `${fineAngle > 0 ? '+' : ''}${fineAngle}°`;
+          };
+          const onAngleInput = () => setRotation(quarterTurns, Number(angleInput.value));
+          angleInput.addEventListener('input', onAngleInput);
+          dialog.querySelector('#editorCropRotateLeft')
+            .addEventListener('click', () => setRotation(quarterTurns - 1, fineAngle));
+          dialog.querySelector('#editorCropRotateRight')
+            .addEventListener('click', () => setRotation(quarterTurns + 1, fineAngle));
+          dialog.querySelector('#editorCropRotateReset')
+            .addEventListener('click', () => setRotation(0, 0));
 
           // Interaction: zoom (wheel)
           const onWheel = (e) => {
@@ -294,30 +410,36 @@ export class ImageCropController {
             + 'the selection, and plus and minus to zoom.');
           handleImageKey = (e) => {
             const step = e.shiftKey ? 40 : 10;
+            // How far the image moves across the viewport.
+            let dx = 0;
+            let dy = 0;
             switch (e.key) {
               case 'ArrowLeft':
-                sprite.x += step;
+                dx = step;
                 break;
               case 'ArrowRight':
-                sprite.x -= step;
+                dx = -step;
                 break;
               case 'ArrowUp':
-                sprite.y += step;
+                dy = step;
                 break;
               case 'ArrowDown':
-                sprite.y -= step;
+                dy = -step;
                 break;
               case '+':
               case '=':
-                zoomAt(selX + selW / 2, selY + selH / 2, 1.1);
+                zoomAt(selCX, selCY, 1.1);
                 break;
               case '-':
               case '_':
-                zoomAt(selX + selW / 2, selY + selH / 2, 1 / 1.1);
+                zoomAt(selCX, selCY, 1 / 1.1);
                 break;
               default:
                 return false;
             }
+            const d = toLayerDelta(dx, dy);
+            sprite.x += d.x;
+            sprite.y += d.y;
             clampSprite();
             return true;
           };
@@ -332,10 +454,10 @@ export class ImageCropController {
           let pinchAnchor = null;
           const pinchMidpoint = (pts) => {
             const rect = app.canvas.getBoundingClientRect();
-            return {
-              x: (pts[0].x + pts[1].x) / 2 - rect.left,
-              y: (pts[0].y + pts[1].y) / 2 - rect.top,
-            };
+            return toLayer(
+              (pts[0].x + pts[1].x) / 2 - rect.left,
+              (pts[0].y + pts[1].y) / 2 - rect.top,
+            );
           };
           const pinchDown = (e) => {
             activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -385,9 +507,56 @@ export class ImageCropController {
             app.canvas.removeEventListener('pointermove', pinchMove);
             app.canvas.removeEventListener('pointerup', pinchUp);
             app.canvas.removeEventListener('pointercancel', pinchUp);
+            angleInput.removeEventListener('input', onAngleInput);
+          };
+
+          // A turned selection is no sub-region of the source, so it is drawn
+          // onto a canvas of its own, turned as it shows in the viewport. A 2D
+          // canvas rather than this dialog's renderer, which is destroyed on
+          // close. Its longer side is capped, as iOS refuses very large canvases.
+          const MAX_ROTATED_SIDE = 4096;
+          const renderRotated = () => {
+            const s = sprite.scale.x;
+            // The source point at the selection's centre, and the selection's
+            // size, in source pixels.
+            const u = (selCX - sprite.x) / s;
+            const v = (selCY - sprite.y) / s;
+            const w = selW / s;
+            const h = selH / s;
+            const fit = Math.min(1, MAX_ROTATED_SIDE / Math.max(w, h));
+            const outW = Math.max(1, Math.round(w * fit));
+            const outH = Math.max(1, Math.round(h * fit));
+            const canvas = document.createElement('canvas');
+            canvas.width = outW;
+            canvas.height = outH;
+            const ctx = canvas.getContext('2d');
+            ctx.imageSmoothingQuality = 'high';
+            ctx.scale(outW / w, outH / h);
+            ctx.translate(w / 2, h / 2);
+            ctx.rotate(imageLayer.rotation);
+            ctx.translate(-u, -v);
+            const { frame } = sourceTexture;
+            const { width: imageW, height: imageH } = sourceTexture;
+            // The source's own region, drawn at the image's size at its origin.
+            ctx.drawImage(
+              sourceTexture.source.resource,
+              frame.x,
+              frame.y,
+              frame.width,
+              frame.height,
+              0,
+              0,
+              imageW,
+              imageH,
+            );
+            return Texture.from(canvas);
           };
 
           dialog.querySelector('#editorCropDialogConfirm').addEventListener('click', () => {
+            if (quarterTurns !== 0 || fineAngle !== 0) {
+              finish(renderRotated());
+              return;
+            }
             const cropX = (selX - sprite.x) / sprite.scale.x;
             const cropY = (selY - sprite.y) / sprite.scale.y;
             const cropW = selW / sprite.scale.x;
