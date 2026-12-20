@@ -472,6 +472,50 @@ describe("LayoutController MOC editing", function () {
         .toContain('the editor did not open');
     });
 
+    describe("loading cover", function () {
+      let cover;
+
+      beforeEach(function () {
+        cover = document.createElement('section');
+        cover.id = 'editorLoading';
+        cover.className = 'hidden';
+        document.body.appendChild(cover);
+      });
+
+      afterEach(function () {
+        cover.remove();
+      });
+
+      it("covers the layout while it is set aside, and uncovers it after", async function () {
+        let finishSave;
+        LayoutPreservation.prototype.save.and.returnValue(
+          new Promise((resolve) => { finishSave = resolve; })
+        );
+
+        const opening = controller.editMoc('myMoc');
+        // Past the editor's imports, so the save is what it is waiting on.
+        for (let i = 0; i < 100 && !LayoutPreservation.prototype.save.calls.any(); i += 1) {
+          // eslint-disable-next-line no-await-in-loop
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        expect(LayoutPreservation.prototype.save).toHaveBeenCalled();
+        expect(cover.classList.contains('hidden')).toBeFalse();
+
+        finishSave(true);
+        await opening;
+        expect(cover.classList.contains('hidden')).toBeTrue();
+        expect(editor.showExisting).toHaveBeenCalled();
+      });
+
+      it("uncovers the layout when it cannot be set aside", async function () {
+        LayoutPreservation.prototype.save.and.resolveTo(false);
+
+        await controller.editMoc('myMoc');
+
+        expect(cover.classList.contains('hidden')).toBeTrue();
+      });
+    });
+
     it("passes on whether the user is an admin", async function () {
       controller._isAdminUser.and.resolveTo(true);
 

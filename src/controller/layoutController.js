@@ -4168,39 +4168,49 @@ export class LayoutController {
    * @private
    */
   async _enterEditorMode(isAdmin) {
-    const { LayoutPreservation, EDITOR_LAYOUT_KEY } = await import(
-      '../utils/layoutPreservation.js'
-    );
-    let preserved = false;
+    // Covers the layout until the editor is up: the save can take a few seconds
+    // for a cloud layout, and an edit made after its snapshot would be lost.
+    const loading = document.getElementById('editorLoading');
+    loading?.classList.remove('hidden');
     try {
-      preserved = await new LayoutPreservation({
-        storage: sessionStorage,
-        key: EDITOR_LAYOUT_KEY,
-      }).save();
-    } catch (error) {
-      // Reading sessionStorage itself throws when storage is switched off.
-      console.error('Unable to preserve the layout before opening the editor:', error);
-    }
-    if (!preserved) {
-      showSnackbar(
-        'Your layout could not be set aside, so the editor did not open. '
-          + 'Save or download your layout, then try again.',
-        'error'
-      );
-      return null;
-    }
+      // Loaded first, so that nothing is left to wait for once the layout has
+      // been set aside.
+      const [{ LayoutPreservation, EDITOR_LAYOUT_KEY }, module] = await Promise.all([
+        import('../utils/layoutPreservation.js'),
+        import('./editorController.js'),
+      ]);
+      let preserved = false;
+      try {
+        preserved = await new LayoutPreservation({
+          storage: sessionStorage,
+          key: EDITOR_LAYOUT_KEY,
+        }).save();
+      } catch (error) {
+        // Reading sessionStorage itself throws when storage is switched off.
+        console.error('Unable to preserve the layout before opening the editor:', error);
+      }
+      if (!preserved) {
+        showSnackbar(
+          'Your layout could not be set aside, so the editor did not open. '
+            + 'Save or download your layout, then try again.',
+          'error'
+        );
+        return null;
+      }
 
-    const module = await import('./editorController.js');
-    if (LayoutController.editorController) {
-      LayoutController.editorController.reset();
-      LayoutController.editorController.isAdmin = isAdmin;
-    } else {
-      LayoutController.editorController = new module.EditorController(this, isAdmin);
+      if (LayoutController.editorController) {
+        LayoutController.editorController.reset();
+        LayoutController.editorController.isAdmin = isAdmin;
+      } else {
+        LayoutController.editorController = new module.EditorController(this, isAdmin);
+      }
+      this.reset();
+      this.editorMode = true;
+      document.body.classList.add('editor-mode');
+      return LayoutController.editorController;
+    } finally {
+      loading?.classList.add('hidden');
     }
-    this.reset();
-    this.editorMode = true;
-    document.body.classList.add('editor-mode');
-    return LayoutController.editorController;
   }
 
   /**

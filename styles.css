@@ -213,6 +213,42 @@ body {
 	display: none;
 }
 
+/* Covers the layout while it is set aside for the editor. Level with a dialog's
+   overlay (1099) and under dialogs (1100), so the MOC upload prompt a cloud
+   save can show stays usable. It blocks clicks straight away but only shows
+   after a moment, so a quick local save does not flash it. */
+#editorLoading {
+	position: fixed;
+	inset: 0;
+	margin: 0;
+	z-index: 1099;
+	background-color: var(--overlay);
+	animation: editorLoadingShow 0.2s ease 0.15s both;
+}
+
+#editorLoading.hidden {
+	display: none;
+}
+
+#editorLoading > div {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 1rem;
+	color: var(--on-surface);
+}
+
+@keyframes editorLoadingShow {
+	from { opacity: 0; }
+	to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+	#editorLoading {
+		animation-duration: 0.01s;
+	}
+}
+
 #componentMenu {
 	position: fixed;
 	/* top: calc(5rem + 20px); */
@@ -266,6 +302,7 @@ body {
 #connectionEditor,
 #photoDetailsBalloon,
 #photoComponentDialog,
+#editorLoading,
 dialog,
 #apploading {
 	--primary:#006494;
@@ -319,6 +356,7 @@ dialog,
 [data-dark-mode=true] #partInventoryDialog,
 [data-dark-mode=true] #selectionToolbar,
 [data-dark-mode=true] #exportloading,
+[data-dark-mode=true] #editorLoading,
 [data-dark-mode=true] #notfound,
 [data-dark-mode=true] #newLayoutConfirmDialog,
 [data-dark-mode=true] #subscriptionDialog,
