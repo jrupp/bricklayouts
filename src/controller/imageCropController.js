@@ -514,6 +514,8 @@ export class ImageCropController {
           // onto a canvas of its own, turned as it shows in the viewport. A 2D
           // canvas rather than this dialog's renderer, which is destroyed on
           // close. Its longer side is capped, as iOS refuses very large canvases.
+          // The canvas is returned as is: see renderRotatedTexture() for why it
+          // cannot back the texture.
           const MAX_ROTATED_SIDE = 4096;
           const renderRotated = () => {
             const s = sprite.scale.x;
@@ -549,12 +551,31 @@ export class ImageCropController {
               imageW,
               imageH,
             );
-            return Texture.from(canvas);
+            return canvas;
+          };
+
+          // PixiJS treats a canvas-backed texture as a screen: extracting one,
+          // which saving or downloading the MOC does, reads the main canvas
+          // instead. An ImageBitmap-backed texture is extracted from its own
+          // pixels, the same as one from an uploaded image.
+          const renderRotatedTexture = async () => {
+            const bitmap = await createImageBitmap(renderRotated());
+            return Texture.from(bitmap);
           };
 
           dialog.querySelector('#editorCropDialogConfirm').addEventListener('click', () => {
             if (quarterTurns !== 0 || fineAngle !== 0) {
-              finish(renderRotated());
+              renderRotatedTexture().then((texture) => {
+                // Cancelled, reset or already confirmed while it was rendering.
+                if (disposed || closing) {
+                  texture.destroy(true);
+                  return;
+                }
+                finish(texture);
+              }).catch((err) => {
+                // The dialog stays open, so the user can try again or cancel.
+                console.error('Failed to render the rotated crop:', err);
+              });
               return;
             }
             const cropX = (selX - sprite.x) / sprite.scale.x;

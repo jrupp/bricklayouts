@@ -186,12 +186,53 @@ describe("LayoutController MOC registration", function () {
       canvas.width = 12;
       canvas.height = 5;
 
-      const texture = await controller._textureFromDataUrl(canvas.toDataURL('image/png'));
+      const { texture, ratio } = await controller._textureFromDataUrl(
+        canvas.toDataURL('image/png'),
+      );
 
       expect(window.createImageBitmap).toHaveBeenCalledTimes(1);
       expect(texture.width).toBe(12);
       expect(texture.height).toBe(5);
+      expect(ratio).toBe(1);
       texture.destroy(true);
+    });
+
+    it("shrinks an image wider than the GPU allows, keeping its shape", async function () {
+      spyOn(controller, '_maxTextureSize').and.returnValue(6);
+      const canvas = document.createElement('canvas');
+      canvas.width = 12;
+      canvas.height = 4;
+
+      const { texture, ratio } = await controller._textureFromDataUrl(
+        canvas.toDataURL('image/png'),
+      );
+
+      expect([texture.width, texture.height]).toEqual([6, 2]);
+      expect(ratio).toBe(0.5);
+      texture.destroy(true);
+    });
+  });
+
+  describe("_loadLayoutMocs with an image too large for the GPU", function () {
+    it("scales the MOC up by as much as its image shrank, so it keeps its size", async function () {
+      const controller = Object.create(LayoutController.prototype);
+      const assets = [];
+      controller.trackData = { bundles: [{ assets }] };
+      spyOn(controller, 'createComponentBrowser').and.stub();
+      spyOn(controller, '_backgroundLoadRemaining').and.stub();
+      spyOn(controller, '_maxTextureSize').and.returnValue(6);
+      spyOn(controller, 'extractTrackImage').and.resolveTo(null);
+      const canvas = document.createElement('canvas');
+      canvas.width = 12;
+      canvas.height = 4;
+
+      await controller._loadLayoutMocs([{
+        alias: 'bigMoc', name: 'Big', scale: 2, textureData: canvas.toDataURL('image/png'),
+      }]);
+
+      expect(assets.find((t) => t.alias === 'bigMoc').scale).toBe(4);
+      Assets.cache.get('bigMoc')?.destroy(true);
+      Assets.cache.remove('bigMoc');
     });
   });
 });

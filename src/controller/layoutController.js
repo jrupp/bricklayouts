@@ -2884,6 +2884,15 @@ export class LayoutController {
     });
     if (mocs.size > 0) {
       layout.mocs = await this._serializeMocs(Array.from(mocs.keys()));
+      // A file naming a MOC it does not carry fails validation when opened
+      // anywhere that MOC is not already loaded, which loses the whole layout.
+      if (layout.mocs.length < mocs.size) {
+        showSnackbar(
+          'A custom MOC in this layout could not be saved, so the layout was not downloaded.',
+          'error'
+        );
+        return;
+      }
     }
 
     const blob = new Blob([JSON.stringify(layout)], { type: 'application/json' });
@@ -2973,11 +2982,15 @@ export class LayoutController {
       }
       /** @type {TrackData} */
       const newAsset = { src: '' };
+      // The texture's width over the embedded image's, when it had to shrink.
+      let textureRatio = 1;
       if (moc.textureData !== void 0 && moc.textureData !== null) {
         try {
           // Only cache on success: caching an undefined texture would leave the
           // alias looking loaded to Assets.cache.has() checks further down.
-          Assets.cache.set(moc.alias, await this._textureFromDataUrl(moc.textureData));
+          const { texture, ratio } = await this._textureFromDataUrl(moc.textureData);
+          Assets.cache.set(moc.alias, texture);
+          textureRatio = ratio;
         } catch (error) {
           console.error(`Failed to load texture for custom MOC "${moc.alias}":`, error);
           continue;
@@ -2997,6 +3010,10 @@ export class LayoutController {
           newAsset[key] = moc[key];
         }
       });
+      // A texture shrunk to fit the GPU is drawn larger to keep its size.
+      if (textureRatio !== 1 && typeof newAsset.scale === 'number') {
+        newAsset.scale /= textureRatio;
+      }
       // Only MOCs coming from the cloud carry an id; it is deliberately absent
       // from MOC_TRACK_KEYS so downloaded layouts stay portable between accounts.
       // Restricted to strings so a non-string id from any path cannot be stamped
@@ -3692,15 +3709,48 @@ export class LayoutController {
    * @private
    */
   _maxTextureSize() {
-    const gl = this.app.renderer.gl;
+    const gl = this.app?.renderer?.gl;
     const size = gl?.getParameter?.(gl.MAX_TEXTURE_SIZE);
     return Number.isFinite(size) && size > 0 ? size : 4096;
   }
 
   /**
-   * Decode an embedded MOC texture data URL into a Texture.
+   * Shrink a decoded image, keeping its shape, to fit the largest texture the
+   * GPU supports. A texture over that limit fails to upload and draws as
+   * nothing, and the decode limit alone lets through images such as an
+   * 8064x6048 phone photo.
+   * @param {ImageBitmap} bitmap Closed when a smaller copy replaces it
+   * @returns {Promise<{bitmap: ImageBitmap, ratio: Number}>} The image to use,
+   *   and its width over the original's: 1 when it already fits
+   * @private
+   */
+  async _fitBitmapToGpu(bitmap) {
+    const max = this._maxTextureSize();
+    if (bitmap.width <= max && bitmap.height <= max) {
+      return { bitmap, ratio: 1 };
+    }
+    const fit = max / Math.max(bitmap.width, bitmap.height);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.min(max, Math.round(bitmap.width * fit)));
+    canvas.height = Math.max(1, Math.min(max, Math.round(bitmap.height * fit)));
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const ratio = canvas.width / bitmap.width;
+    // An ImageBitmap rather than the canvas: PixiJS cannot extract a
+    // canvas-backed texture, which saving the MOC does.
+    const scaled = await createImageBitmap(canvas);
+    bitmap.close?.();
+    return { bitmap: scaled, ratio };
+  }
+
+  /**
+   * Decode an embedded MOC texture data URL into a Texture, shrunk to fit the
+   * GPU if need be.
    * @param {String} dataUrl
-   * @returns {Promise<Texture>}
+   * @returns {Promise<{texture: Texture, ratio: Number}>} The texture, and its
+   *   width over the embedded image's, by which the MOC's scale is divided to
+   *   keep its size on the layout
    * @throws {Error} If the data URL is malformed or the image cannot be decoded
    * @private
    */
@@ -3727,12 +3777,13 @@ export class LayoutController {
     if (dims.width * dims.height > MAX_DECODED_PIXELS) {
       throw new Error('Texture is too large');
     }
-    const bitmap = await createImageBitmap(blob);
-    if (bitmap.width * bitmap.height > MAX_DECODED_PIXELS) {
-      bitmap.close?.();
+    const decoded = await createImageBitmap(blob);
+    if (decoded.width * decoded.height > MAX_DECODED_PIXELS) {
+      decoded.close?.();
       throw new Error('Texture is too large');
     }
-    return Texture.from(bitmap);
+    const { bitmap, ratio } = await this._fitBitmapToGpu(decoded);
+    return { texture: Texture.from(bitmap), ratio };
   }
 
   /**
@@ -4030,6 +4081,17 @@ export class LayoutController {
 
       if (bitmap.width * bitmap.height > MAX_DECODED_PIXELS) {
         showSnackbar('Image is too large', 'error');
+        bitmap.close?.();
+        return;
+      }
+
+      // The size the user enters next sets the MOC's scale, so a shrunk image
+      // needs nothing else adjusted.
+      try {
+        ({ bitmap } = await this._fitBitmapToGpu(bitmap));
+      } catch (err) {
+        console.error('Failed to shrink image:', err);
+        showSnackbar('Could not load image', 'error');
         bitmap.close?.();
         return;
       }

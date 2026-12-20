@@ -9,6 +9,7 @@ import { Connection } from "../model/connection.js";
 import { PolarVector } from '../model/polarVector.js';
 import { Pose } from '../model/pose.js';
 import { aspectMatches } from '../utils/imageValidation.js';
+import { showSnackbar } from '../utils/snackbar.js';
 import '../FileSaver.min.js';
 
 /**
@@ -45,11 +46,25 @@ export class EditorController {
   };
 
   /**
+   * The crop selector on screen, or null. reset() cancels it, and a crop that
+   * settles after a reset is ignored rather than acted on.
+   * @type {?import('./imageCropController.js').ImageCropController}
+   */
+  #crop = null;
+
+  /**
    * The in-flight exportComponent() call, or null when none is running. Keeps a
    * second commit from starting while the first is still saving to the cloud.
    * @type {?Promise<void>}
    */
   #exporting = null;
+
+  /**
+   * Counts editor sessions: reset() moves it on. A commit still saving when the
+   * editor is left compares it to tell that its session has gone.
+   * @type {number}
+   */
+  #session = 0;
 
   /**
    * @param {LayoutController} layoutController
@@ -58,13 +73,6 @@ export class EditorController {
   constructor(layoutController, isAdmin=false) {
     /** @type {LayoutController} */
     this.layoutController = layoutController;
-    /**
-     * The crop selector on screen, or null. reset() cancels it, and a crop that
-     * settles after a reset is ignored rather than acted on. Not private, as
-     * specs build bare instances with Object.create() and still call reset().
-     * @type {?import('./imageCropController.js').ImageCropController}
-     */
-    this._crop = null;
     /** @type {boolean} */
     this.isAdmin = isAdmin;
     /** @type {?Texture} */
@@ -389,7 +397,11 @@ export class EditorController {
     dialog.addEventListener('close', () => {
       dialog.remove();
       if (choice === 'save') {
-        this.exportComponent().then(() => this.layoutController.exitEditorMode());
+        // A commit already saving is joined, and it predates any change made
+        // since it started, so those changes are committed once it has settled.
+        this.exportComponent()
+          .then(() => (this.dirty ? this.exportComponent() : undefined))
+          .then(() => this.layoutController.exitEditorMode());
       } else if (choice === 'discard') {
         this.layoutController.exitEditorMode();
       }
@@ -434,6 +446,12 @@ export class EditorController {
    * transient dialogs from the DOM.
    */
   reset() {
+    // A commit still saving belongs to the session being left: it must not
+    // write into the next one, and the next one's commits must not join it.
+    this.#session += 1;
+    this.#exporting = null;
+    document.getElementById('componentEditorExport')?.removeAttribute('disabled');
+
     if (this.newComp) {
       this.newComp.destroy();
       this.newComp = null;
@@ -482,8 +500,8 @@ export class EditorController {
     if (connectionsList) connectionsList.innerHTML = '';
 
     document.getElementById('editorSizeDialog')?.remove();
-    this._crop?.cancel();
-    this._crop = null;
+    this.#crop?.cancel();
+    this.#crop = null;
     document.getElementById('editorCropDialog')?.remove();
     document.getElementById('editorExitDialog')?.remove();
     const connectionEditor = document.getElementById('connectionEditor');
@@ -649,16 +667,26 @@ export class EditorController {
       closeDialog();
 
       if (this.texture && !aspectMatches(this.texture.width, this.texture.height, pixelWidth, pixelHeight)) {
-        const { ImageCropController } = await import('./imageCropController.js');
+        let ImageCropController;
+        try {
+          ({ ImageCropController } = await import('./imageCropController.js'));
+        } catch (error) {
+          // The size dialog has already closed as a success, so nothing else
+          // would leave the editor, and its panel is not showing yet.
+          console.error('Failed to load the crop dialog:', error);
+          showSnackbar('Could not open the image cropper. Please try again.', 'error');
+          this.layoutController.exitEditorMode();
+          return;
+        }
         const crop = new ImageCropController();
-        this._crop = crop;
+        this.#crop = crop;
         const cropped = await crop.show(this.texture, pixelWidth, pixelHeight);
-        if (this._crop !== crop) {
+        if (this.#crop !== crop) {
           // The editor was reset (left) while cropping. Exiting again would
           // clear and restore the layout a second time.
           return;
         }
-        this._crop = null;
+        this.#crop = null;
         if (!cropped) {
           this.layoutController.exitEditorMode();
           return;
@@ -999,11 +1027,16 @@ export class EditorController {
     }
     const exportButton = document.getElementById('componentEditorExport');
     exportButton?.setAttribute('disabled', 'disabled');
-    this.#exporting = this.#exportComponent().finally(() => {
-      this.#exporting = null;
-      exportButton?.removeAttribute('disabled');
+    const exporting = this.#exportComponent().finally(() => {
+      // Not when the editor was reset meanwhile: the button and the slot then
+      // belong to the next session.
+      if (this.#exporting === exporting) {
+        this.#exporting = null;
+        exportButton?.removeAttribute('disabled');
+      }
     });
-    return this.#exporting;
+    this.#exporting = exporting;
+    return exporting;
   }
 
   /**
@@ -1031,6 +1064,10 @@ export class EditorController {
     // Everything from here on works from trackCopy, so a change made while the
     // commit below is still awaiting belongs to the next commit.
     this.dirty = false;
+    // The editor can be left while this awaits. Its state is then the next
+    // session's, so nothing below an await may write to it.
+    const session = this.#session;
+    const { editingExisting } = this;
     if (this.committed) {
       // Already committed: the image is set, but other properties may need updating
       /** @type {TrackData} */
@@ -1041,15 +1078,16 @@ export class EditorController {
       }
     } else {
       bundle.assets.push(trackCopy);
-      trackCopy.image = await this.layoutController.extractTrackImage(trackCopy);
+      // Before the await: the texture belongs to the pushed asset from now on.
       this.committed = true;
+      trackCopy.image = await this.layoutController.extractTrackImage(trackCopy);
     }
     this.layoutController.createComponentBrowser();
 
     // An existing MOC that only lives in this browser stays that way. Saving
     // would create it in the cloud and re-key its alias, and the layout preserved
     // while the editor is open still names it by the old one.
-    if (this.editingExisting && !trackCopy.mocId) {
+    if (editingExisting && !trackCopy.mocId) {
       return;
     }
 
@@ -1061,7 +1099,9 @@ export class EditorController {
         console.error('Failed to save MOC to the cloud:', error);
         return null;
       });
-    if (newAlias) {
+    // CloudMocSync has already re-keyed the asset and its cached texture; only
+    // the editor's own copy of the alias is left to update.
+    if (newAlias && this.#session === session) {
       this.baseData.alias = newAlias;
       this.currentAlias = newAlias;
       document.getElementById('componentAlias').value = this.baseData.alias;

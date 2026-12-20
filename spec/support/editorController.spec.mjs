@@ -74,6 +74,22 @@ function createFakeLayoutController() {
   };
 }
 
+/**
+ * Builds a real EditorController, so its private fields exist, against a
+ * throwaway copy of the elements its constructor binds to. Specs that stub
+ * `document.getElementById` must call this before stubbing it.
+ * @param {Object} [layoutController]
+ * @returns {EditorController}
+ */
+function constructEditor(layoutController = createFakeLayoutController()) {
+  const fixture = createEditorDom();
+  try {
+    return new EditorController(layoutController, false);
+  } finally {
+    fixture.remove();
+  }
+}
+
 describe("EditorController", function () {
   describe("computePrefill", function () {
     it("returns studs when both dimensions are multiples of 16", function () {
@@ -341,6 +357,46 @@ describe("EditorController", function () {
       expect(exportButton.hasAttribute('disabled')).toBeFalse();
     });
 
+    it("leaves the next session alone when the editor is left while saving", async function () {
+      let releaseSave;
+      layoutController.saveMocToCloud.and.returnValue(
+        new Promise((resolve) => { releaseSave = resolve; })
+      );
+      const pending = controller.exportComponent();
+      await Promise.resolve();
+      controller.reset();
+
+      releaseSave('mocNEW');
+      await pending;
+
+      // A cloud alias left behind would have the next reset destroy the saved
+      // MOC's texture, as an uncommitted one.
+      expect(controller.currentAlias).toBeNull();
+      expect(controller.baseData.alias).not.toBe('mocNEW');
+      expect(controller.committed).toBeFalse();
+    });
+
+    it("starts a fresh commit after the editor was left while saving", async function () {
+      let releaseSave;
+      layoutController.saveMocToCloud.and.returnValue(
+        new Promise((resolve) => { releaseSave = resolve; })
+      );
+      const left = controller.exportComponent();
+      await Promise.resolve();
+      controller.reset();
+      expect(exportButton.hasAttribute('disabled')).toBeFalse();
+
+      layoutController.saveMocToCloud.and.resolveTo(null);
+      controller.baseData = { ...controller.baseData, alias: 'nextAlias' };
+      controller.currentAlias = 'nextAlias';
+      const next = controller.exportComponent();
+      expect(next).not.toBe(left);
+      releaseSave(null);
+      await Promise.all([left, next]);
+
+      expect(layoutController.saveMocToCloud).toHaveBeenCalledWith('nextAlias');
+    });
+
     it("re-enables the commit button when the commit fails", async function () {
       layoutController.extractTrackImage.and.returnValue(Promise.reject(new Error('boom')));
 
@@ -411,7 +467,7 @@ describe("EditorController", function () {
     let geiSpy;
 
     beforeEach(function () {
-      controller = Object.create(EditorController.prototype);
+      controller = constructEditor();
       controller.newComp = null;
       controller.testComps = [];
       controller.currentAlias = null;
@@ -539,7 +595,7 @@ describe("EditorController", function () {
     }
 
     beforeEach(function () {
-      controller = Object.create(EditorController.prototype);
+      controller = constructEditor();
       controller.newComp = null;
       controller.testComps = [];
       controller.currentAlias = alias;
@@ -1070,6 +1126,30 @@ describe("EditorController", function () {
       resolveExport();
       await Promise.resolve();
       await Promise.resolve();
+      expect(exitSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("commits changes made during a pending save before exiting on Yes", async function () {
+      // The first call joins a save that started before the latest change, so
+      // the change is still unsaved once it settles.
+      controller.dirty = true;
+      const calls = [];
+      exportSpy.and.callFake(() => {
+        calls.push(controller.dirty);
+        if (calls.length > 1) {
+          controller.dirty = false;
+        }
+        return Promise.resolve();
+      });
+      await openPrompt();
+      document.getElementById('editorExitDialogSave').click();
+      await nextFrame();
+      for (let i = 0; i < 5; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await Promise.resolve();
+      }
+
+      expect(calls).toEqual([true, true]);
       expect(exitSpy).toHaveBeenCalledTimes(1);
     });
 

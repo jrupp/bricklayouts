@@ -199,7 +199,7 @@ describe('imageValidation', function () {
 
     it('reads a GIF, counting a first frame that overhangs the logical screen', function () {
       const gif = [0x47, 0x49, 0x46, 0x38, 0x39, 0x61,
-        // Logical screen 10x10, no global colour table
+        // Logical screen 10x10, no global color table
         0x0A, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x00,
         // Graphic control extension
         0x21, 0xF9, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00,

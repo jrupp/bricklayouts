@@ -230,7 +230,7 @@ describe("ImageCropController", function () {
       const { frame: zoomed } = await cropWithKeys('+');
       const { frame: back } = await cropWithKeys('+', '-');
 
-      // Zooming in selects a smaller region of the image, about its centre.
+      // Zooming in selects a smaller region of the image, about its center.
       expect(zoomed.width).toBeLessThan(start.width);
       expect(zoomed.x + zoomed.width / 2).toBeCloseTo(start.x + start.width / 2, 5);
       expect(back.width).toBeCloseTo(start.width, 5);
@@ -384,7 +384,7 @@ describe("ImageCropController", function () {
       const pinched = await confirm();
 
       // Spreading the fingers to twice the distance doubles the zoom, about the
-      // selection's centre, which is where the fingers are.
+      // selection's center, which is where the fingers are.
       expect(pinched.width).toBeCloseTo(start.width / 2, 5);
       expect(pinched.x + pinched.width / 2).toBeCloseTo(start.x + start.width / 2, 5);
       expect(pinched.y + pinched.height / 2).toBeCloseTo(start.y + start.height / 2, 5);
@@ -411,7 +411,7 @@ describe("ImageCropController", function () {
   describe("rotation", function () {
     /**
      * A 64x32 image, red on its left half and blue on its right, so the
-     * square crop taken from its centre is red on the left and blue on the
+     * square crop taken from its center is red on the left and blue on the
      * right until it is turned.
      */
     function halvesTexture() {
@@ -448,11 +448,18 @@ describe("ImageCropController", function () {
       input.dispatchEvent(new Event('input', { bubbles: true }));
     };
 
-    /** The colour at (x, y) of a texture drawn onto its own canvas. */
-    const colourAt = (result, x, y) => {
-      const { data } = result.source.resource.getContext('2d').getImageData(x, y, 1, 1);
-      return [data[0], data[1], data[2]];
+    /** The red, green, blue and alpha at (x, y) of a texture's own image. */
+    const rgbaAt = (result, x, y) => {
+      const { resource } = result.source;
+      const canvas = document.createElement('canvas');
+      canvas.width = resource.width;
+      canvas.height = resource.height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(resource, 0, 0);
+      return Array.from(ctx.getImageData(x, y, 1, 1).data);
     };
+    /** The color at (x, y) of a texture's own image. */
+    const colorAt = (result, x, y) => rgbaAt(result, x, y).slice(0, 3);
     const RED = [255, 0, 0];
     const BLUE = [0, 0, 255];
 
@@ -491,17 +498,38 @@ describe("ImageCropController", function () {
 
       // The image's left half, red, is now at the top.
       expect([result.width, result.height]).toEqual([32, 32]);
-      expect(colourAt(result, 16, 4)).toEqual(RED);
-      expect(colourAt(result, 16, 27)).toEqual(BLUE);
+      expect(colorAt(result, 16, 4)).toEqual(RED);
+      expect(colorAt(result, 16, 27)).toEqual(BLUE);
     });
 
-    it("turns the crop a quarter turn anticlockwise with the left button", async function () {
+    it("gives a turned crop that a renderer extracts as its own pixels", async function () {
+      const { dialog, confirm } = await open(halvesTexture());
+      click(dialog, 'editorCropRotateRight');
+      const result = await confirm();
+
+      // Saving or downloading a MOC extracts its texture like this.
+      const app = new Application();
+      await app.init({ width: 8, height: 8 });
+      try {
+        const extracted = app.renderer.extract.canvas({ target: result });
+        const ctx = extracted.getContext('2d');
+        const pixel = (x, y) => Array.from(ctx.getImageData(x, y, 1, 1).data.slice(0, 3));
+        expect([extracted.width, extracted.height]).toEqual([32, 32]);
+        expect(pixel(16, 4)).toEqual(RED);
+        expect(pixel(16, 27)).toEqual(BLUE);
+      } finally {
+        app.destroy({ removeView: true }, { children: true });
+        result.destroy(true);
+      }
+    });
+
+    it("turns the crop a quarter turn counterclockwise with the left button", async function () {
       const { dialog, confirm } = await open(halvesTexture());
       click(dialog, 'editorCropRotateLeft');
       const result = await confirm();
 
-      expect(colourAt(result, 16, 4)).toEqual(BLUE);
-      expect(colourAt(result, 16, 27)).toEqual(RED);
+      expect(colorAt(result, 16, 4)).toEqual(BLUE);
+      expect(colorAt(result, 16, 27)).toEqual(RED);
     });
 
     it("turns the image upside down with two quarter turns", async function () {
@@ -510,8 +538,8 @@ describe("ImageCropController", function () {
       click(dialog, 'editorCropRotateRight');
       const result = await confirm();
 
-      expect(colourAt(result, 4, 16)).toEqual(BLUE);
-      expect(colourAt(result, 27, 16)).toEqual(RED);
+      expect(colorAt(result, 4, 16)).toEqual(BLUE);
+      expect(colorAt(result, 27, 16)).toEqual(RED);
     });
 
     it("crops as before once the turns add up to none", async function () {
@@ -572,8 +600,7 @@ describe("ImageCropController", function () {
       const { width, height } = result;
       const far = [width - 3, height - 3];
       for (const [x, y] of [[2, 2], [far[0], 2], [2, far[1]], far]) {
-        const alpha = result.source.resource.getContext('2d').getImageData(x, y, 1, 1).data[3];
-        expect(alpha).toBe(255);
+        expect(rgbaAt(result, x, y)[3]).toBe(255);
       }
     });
 
