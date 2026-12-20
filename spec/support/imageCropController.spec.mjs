@@ -29,10 +29,12 @@ describe("ImageCropController", function () {
     if (!dialog) {
       return;
     }
+    // A frame can land after its spec has ended, so log to this spec's own array.
+    const closed = closedWhileAttached;
     requestAnimationFrame(() => {
       if (dialog.dataset.open === 'true') {
         delete dialog.dataset.open;
-        closedWhileAttached.push(dialog.isConnected);
+        closed.push(dialog.isConnected);
         dialog.dispatchEvent(new Event('close'));
       } else {
         dialog.dataset.open = 'true';
@@ -701,6 +703,23 @@ describe("ImageCropController", function () {
       expect(await pending).toBeNull();
       expect(document.getElementById('editorCropDialog')).toBeNull();
       expect(destroy).toHaveBeenCalled();
+    });
+
+    it("takes BeerCSS's overlay down with an open dialog", async function () {
+      const crop = new ImageCropController();
+      const pending = crop.show(texture, 32, 32);
+      const dialog = await waitForOpenDialog();
+      // What BeerCSS's ui() leaves behind on opening: an active overlay just
+      // before the dialog, and the dialog open.
+      const overlay = document.createElement('div');
+      overlay.className = 'overlay active';
+      dialog.before(overlay);
+      dialog.show();
+
+      crop.cancel();
+
+      expect(await pending).toBeNull();
+      expect(overlay.isConnected).toBeFalse();
     });
 
     it("cancels a crop that was chosen but has not finished closing", async function () {

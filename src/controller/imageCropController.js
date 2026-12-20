@@ -187,6 +187,14 @@ export class ImageCropController {
         window.removeEventListener('keydown', onWindowKeyDown, true);
         cleanup();
         try { app.destroy({ removeView: true }, { children: true }); } catch (_e) { /* ignore */ }
+        // Still open only when cancel() took it down. BeerCSS clears the overlay
+        // it put just before the dialog only when it closes the dialog itself,
+        // so it would be left covering the page.
+        if (dialog.open) {
+          const overlay = dialog.previousElementSibling;
+          if (overlay?.classList.contains('overlay')) overlay.remove();
+          dialog.close();
+        }
         dialog.remove();
         resolve(outcome);
       };

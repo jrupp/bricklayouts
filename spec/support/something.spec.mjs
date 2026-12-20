@@ -11,7 +11,9 @@ import { LayoutLayer } from "../../src/model/layoutLayer.js";
 import { Pose } from "../../src/model/pose.js";
 import { upgradeLayout } from "../../src/utils/layoutUpgrade.js";
 import { EDITOR_LAYOUT_KEY } from "../../src/utils/preservationKeys.js";
-import { Application, Assets, Color, Graphics, path, RenderLayer, Sprite, TilingSprite } from '../../src/pixi.mjs';
+import {
+    Application, Assets, Color, Graphics, path, RenderLayer, Sprite, Texture, TilingSprite
+} from '../../src/pixi.mjs';
 import { ComponentGroup } from "../../src/model/componentGroup.js";
 import * as fc from './lib/fast-check.mjs';
 import layoutFileOne from './layout1.json' with { "type": "json" };
@@ -10893,6 +10895,34 @@ describe("LayoutController", function() {
                 comp.baseplateColor = "#c91a09";
                 const serialized = comp.serialize();
                 expect(serialized.bp_color).toBe("#c91a09");
+            });
+
+            it("keeps a scaled MOC its own size when it is put on a baseplate", function() {
+                // A 100px image sized to 20x20 studs: scale 3.2, and a world
+                // size of 320 that the editor records as width and height.
+                const alias = 'scaledMocOnBaseplate';
+                const canvas = document.createElement('canvas');
+                canvas.width = 100;
+                canvas.height = 100;
+                Assets.cache.set(alias, Texture.from(canvas));
+                const mocData = {
+                    alias, name: 'Scaled', category: 'structures', type: DataTypes.TRACK,
+                    scale: 3.2, width: 320, height: 320, onbp: 0x237841, connections: []
+                };
+                try {
+                    const comp = new Component(mocData, { x: 0, y: 0, angle: 0 }, layoutController.currentLayer);
+                    expect(comp.sprite.width).toBeCloseTo(320, 5);
+                    expect(comp.sprite.height).toBeCloseTo(320, 5);
+
+                    comp.baseplateColor = '#c91a09';
+                    expect(comp.sprite.width).toBeCloseTo(320, 5);
+                    comp.destroy();
+                } finally {
+                    [alias, `${alias}-#237841`, `${alias}-#c91a09`].forEach((key) => {
+                        Assets.cache.get(key)?.destroy(true);
+                        Assets.cache.remove(key);
+                    });
+                }
             });
 
             it("does not include bp_color when baseplateColor is undefined", function() {
