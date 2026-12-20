@@ -4586,6 +4586,12 @@ export class LayoutController {
     }
     const neededAliases = this._extractLayoutAliases(data);
     const unloaded = neededAliases.filter(a => !Assets.cache.has(a));
+    // Assets turns a key it does not know into a URL and fetches it, so a type
+    // naming a MOC that failed to register (bad textureData) must not reach it.
+    const unregistered = unloaded.filter(a => !Assets.resolver.hasKey(a));
+    if (unregistered.length > 0) {
+      throw new Error(`Layout uses unavailable components: ${unregistered.join(', ')}`);
+    }
     if (unloaded.length > 0) {
       await Assets.load(unloaded);
     }

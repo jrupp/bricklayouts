@@ -11194,6 +11194,81 @@ describe("LayoutController", function() {
             });
         });
 
+        describe("_importLayout MOC aliases", function() {
+            const loadedAliases = (loadSpy) => loadSpy.calls.allArgs().flatMap((args) => {
+                const arg = args[0];
+                return Array.isArray(arg) ? arg : [arg];
+            });
+
+            const layoutWithMoc = (moc) => {
+                const data = structuredClone(layoutFileOne);
+                const comp = data.layers[0].components[0];
+                data.layers = [{
+                    ...data.layers[0],
+                    components: [{ ...comp, type: moc.alias, connections: [] }],
+                }];
+                data.mocs = [moc];
+                return data;
+            };
+
+            let originalAssets;
+
+            beforeEach(function() {
+                spyOn(console, 'error');
+                spyOn(layoutController, '_backgroundLoadRemaining').and.stub();
+                originalAssets = [...layoutController.trackData.bundles[0].assets];
+            });
+
+            afterEach(function() {
+                // Importing a MOC adds it to the shared track data.
+                layoutController.trackData.bundles[0].assets.splice(
+                    0, Infinity, ...originalAssets
+                );
+            });
+
+            it("never passes an unregistered MOC alias to Assets.load", async function() {
+                const alias = 'https://attacker.invalid/track.png';
+                const loadSpy = spyOn(Assets, 'load').and.resolveTo();
+                const data = layoutWithMoc({ alias, name: 'Evil', textureData: 'not-an-image' });
+
+                await expectAsync(layoutController._importLayout(data)).toBeRejected();
+
+                expect(loadedAliases(loadSpy)).not.toContain(alias);
+            });
+
+            it("still loads a server MOC with a src by its alias", async function() {
+                const alias = 'serverMoc https://cdn.invalid/moc.png?x=1';
+                const loadSpy = spyOn(Assets, 'load').and.resolveTo();
+                // Registration itself is Pixi's; keep the fake URL out of its resolver.
+                const addSpy = spyOn(Assets, 'add');
+                spyOn(Assets.resolver, 'hasKey').and.callFake((key) => key === alias);
+                const data = layoutWithMoc({
+                    alias, name: 'Server', src: 'https://cdn.invalid/moc.png',
+                });
+
+                await layoutController._importLayout(data).catch(() => {});
+
+                expect(addSpy).toHaveBeenCalledWith({ alias, src: 'https://cdn.invalid/moc.png' });
+                expect(loadedAliases(loadSpy)).toContain(alias);
+            });
+
+            it("imports a valid local MOC with textureData", async function() {
+                const canvas = document.createElement('canvas');
+                canvas.width = 4;
+                canvas.height = 4;
+                const alias = 'validLocalMoc';
+                const data = layoutWithMoc({
+                    alias, name: 'Local', textureData: canvas.toDataURL('image/png'),
+                });
+
+                await layoutController._importLayout(data);
+
+                expect(Assets.cache.has(alias)).toBeTrue();
+                expect(layoutController.currentLayer.children.some((c) => c.baseData?.alias === alias))
+                    .toBeTrue();
+            });
+        });
+
         describe("_validateImportData manifest lookup", function() {
             it("should return true for a type that exists in the manifest", function() {
                 let data = {
