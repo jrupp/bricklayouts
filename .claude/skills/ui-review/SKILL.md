@@ -61,7 +61,7 @@ in `index.html`. JS-built dialogs must produce the same structure as these.
   element other than `<dialog>` (an `article`, `div` or menu) must be added by id to
   **both** theme lists in `styles.css` (light and `[data-dark-mode=true]`) and given a
   z-index above the account menu, top-right controls and layer panel.
-  *(Commit 2db3ee9: new dialogs were missing theme colours.)*
+  *(Commit 2db3ee9: new dialogs were missing theme colors.)*
 - **D6. One dialog per id.** JS-built dialogs remove any existing element with the same id
   before creating a new one (see `editorController.js`, `#editorExitDialog`).
 
@@ -78,6 +78,7 @@ in `index.html`. JS-built dialogs must produce the same structure as these.
   "Cloud Storage Full"). Messages say what happened and what the user can do next. A
   silent failure (only a console error) is a violation unless the plan explicitly
   accepts it.
+- **T4. American English spelling and grammar.** Use American English consistently throughout the UI (color, center, counterclockwise, behavior, gray, initialize). Avoid British spellings like colour, centre, anticlockwise, behaviour, grey, initialise.
 
 ## Form fields and validation
 
