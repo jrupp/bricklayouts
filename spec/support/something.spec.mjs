@@ -69,6 +69,8 @@ describe("LayoutController", function() {
         Object.defineProperty(mockCanvasContainer, 'clientHeight', { value: 600, writable: true });
         geiSpy.withArgs('canvasContainer').and.returnValue(mockCanvasContainer);
         geiSpy.withArgs('componentBrowser').and.returnValue(document.createElement('div'));
+        geiSpy.withArgs('editorLoading').and.returnValue(null);
+        geiSpy.withArgs('editorLoadingText').and.returnValue(null);
         const componentMenu = document.createElement('div');
         componentMenu.classList = { add: jasmine.createSpy('add'), remove: jasmine.createSpy('remove'), contains: jasmine.createSpy('contains') };
         geiSpy.withArgs('componentMenu').and.returnValue(componentMenu);
@@ -11863,6 +11865,65 @@ describe("LayoutController", function() {
             // Once on the way out of the editor, and again for the failed import.
             expect(resetSpy).toHaveBeenCalledTimes(2);
             expect(sessionStorage.getItem(EDITOR_LAYOUT_KEY)).toBeNull();
+        });
+
+        describe("exitEditorMode loading cover", function () {
+            let cover;
+            let label;
+
+            beforeEach(function () {
+                cover = document.createElement('section');
+                cover.className = 'hidden';
+                label = document.createElement('h6');
+                cover.appendChild(label);
+                geiSpy.withArgs('editorLoading').and.returnValue(cover);
+                geiSpy.withArgs('editorLoadingText').and.returnValue(label);
+                sessionStorage.setItem(EDITOR_LAYOUT_KEY, JSON.stringify({
+                    type: 'local',
+                    layoutData: { version: 2, x: 1, y: 2, zoom: 1, layers: [], config: {} },
+                    timestamp: Date.now(),
+                }));
+                layoutController.editorMode = true;
+            });
+
+            afterEach(function () {
+                geiSpy.withArgs('editorLoading').and.returnValue(null);
+                geiSpy.withArgs('editorLoadingText').and.returnValue(null);
+            });
+
+            it("covers the empty workspace until the layout is back", async function () {
+                // Up already when the workspace is emptied.
+                spyOn(layoutController, 'reset').and.callFake(() => {
+                    expect(cover.classList.contains('hidden')).toBeFalse();
+                });
+                let finishImport;
+                spyOn(layoutController, '_importLayout').and.returnValue(
+                    new Promise((resolve) => { finishImport = resolve; })
+                );
+
+                const exiting = layoutController.exitEditorMode();
+                for (let i = 0; i < 100 && !layoutController._importLayout.calls.any(); i += 1) {
+                    // eslint-disable-next-line no-await-in-loop
+                    await new Promise((resolve) => setTimeout(resolve, 10));
+                }
+                expect(layoutController._importLayout).toHaveBeenCalled();
+                expect(cover.classList.contains('hidden')).toBeFalse();
+                expect(label.textContent).toBe('Loading your layout...');
+
+                finishImport();
+                await exiting;
+                expect(cover.classList.contains('hidden')).toBeTrue();
+            });
+
+            it("takes the cover down when the layout cannot be restored", async function () {
+                spyOn(layoutController, 'reset').and.stub();
+                spyOn(layoutController, '_importLayout').and.rejectWith(new Error('bad alias'));
+                spyOn(console, 'error');
+
+                await layoutController.exitEditorMode();
+
+                expect(cover.classList.contains('hidden')).toBeTrue();
+            });
         });
 
         it("onNewLayoutClick refuses while the editor is open", async function () {

@@ -3709,7 +3709,7 @@ export class LayoutController {
    * @private
    */
   _maxTextureSize() {
-    const gl = this.app?.renderer?.gl;
+    const gl = this.app.renderer.gl;
     const size = gl?.getParameter?.(gl.MAX_TEXTURE_SIZE);
     return Number.isFinite(size) && size > 0 ? size : 4096;
   }
@@ -4168,10 +4168,8 @@ export class LayoutController {
    * @private
    */
   async _enterEditorMode(isAdmin) {
-    // Covers the layout until the editor is up: the save can take a few seconds
-    // for a cloud layout, and an edit made after its snapshot would be lost.
-    const loading = document.getElementById('editorLoading');
-    loading?.classList.remove('hidden');
+    // Up until the editor is, so nothing is edited after the layout's snapshot.
+    const hideLoading = LayoutController.#showEditorLoading('Saving your layout...');
     try {
       // Loaded first, so that nothing is left to wait for once the layout has
       // been set aside.
@@ -4209,8 +4207,23 @@ export class LayoutController {
       document.body.classList.add('editor-mode');
       return LayoutController.editorController;
     } finally {
-      loading?.classList.add('hidden');
+      hideLoading();
     }
+  }
+
+  /**
+   * Covers the layout, saying what is happening, while the editor is entered or
+   * left: a cloud layout can take a few seconds to save or load, and an edit made
+   * meanwhile would be lost.
+   * @param {String} text What the cover says
+   * @returns {function(): void} Takes the cover down
+   */
+  static #showEditorLoading(text) {
+    const loading = document.getElementById('editorLoading');
+    const label = document.getElementById('editorLoadingText');
+    if (label) label.textContent = text;
+    loading?.classList.remove('hidden');
+    return () => loading?.classList.add('hidden');
   }
 
   /**
@@ -4221,17 +4234,29 @@ export class LayoutController {
    *   before the editor was entered. When false, the preserved layout is discarded. Default true.
    */
   async exitEditorMode(restore = true) {
-    document.getElementById('componentEditor')?.classList.add('hidden');
-    LayoutController.editorController?.reset();
-    document.body.classList.remove('editor-mode');
-    this.editorMode = false;
-    this.reset();
-    const { LayoutPreservation, EDITOR_LAYOUT_KEY } = await import('../utils/layoutPreservation.js');
-    const preservation = new LayoutPreservation({ storage: sessionStorage, key: EDITOR_LAYOUT_KEY });
-    if (restore) {
-      await preservation.restore();
-    } else {
-      preservation.clear();
+    // Up before the workspace is emptied, and until the layout is back: a
+    // component placed while a cloud layout loads would be wiped by its import.
+    const hideLoading = LayoutController.#showEditorLoading('Loading your layout...');
+    try {
+      document.getElementById('componentEditor')?.classList.add('hidden');
+      LayoutController.editorController?.reset();
+      document.body.classList.remove('editor-mode');
+      this.editorMode = false;
+      this.reset();
+      const { LayoutPreservation, EDITOR_LAYOUT_KEY } = await import(
+        '../utils/layoutPreservation.js'
+      );
+      const preservation = new LayoutPreservation({
+        storage: sessionStorage,
+        key: EDITOR_LAYOUT_KEY,
+      });
+      if (restore) {
+        await preservation.restore();
+      } else {
+        preservation.clear();
+      }
+    } finally {
+      hideLoading();
     }
   }
 

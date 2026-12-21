@@ -171,6 +171,8 @@ describe("LayoutController MOC registration", function () {
 
     beforeEach(function () {
       controller = Object.create(LayoutController.prototype);
+      // A bare instance has no renderer to ask for the GPU's limit.
+      spyOn(controller, '_maxTextureSize').and.returnValue(4096);
       spyOn(window, 'createImageBitmap').and.callThrough();
     });
 
@@ -198,7 +200,7 @@ describe("LayoutController MOC registration", function () {
     });
 
     it("shrinks an image wider than the GPU allows, keeping its shape", async function () {
-      spyOn(controller, '_maxTextureSize').and.returnValue(6);
+      controller._maxTextureSize.and.returnValue(6);
       const canvas = document.createElement('canvas');
       canvas.width = 12;
       canvas.height = 4;
