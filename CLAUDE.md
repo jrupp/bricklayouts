@@ -51,6 +51,8 @@ PixiJS v8 (rendering), Jasmine (testing), Tabulator (tables), RBush (spatial ind
 - The Visual Viewport API handles iOS Chrome rotation — see `layoutController.js` `initWindowEvents()`
 - API Gateway Cognito authorizer expects ID tokens, not access tokens
 - Use American English spelling and terms in code, comments, test names and replies (color, center, counterclockwise, behavior, gray, initialize).
+- Never change production code to suit a spec's setup (making fields public, optional chaining, moving helpers out of a class). Change the spec instead, e.g. build a real instance or stub the method. Only bend production code for a real Jasmine limitation, and say so. Helpers used only by one class belong on that class as a (private) static method, or in a utils module.
+  - Don’t: Do not add module-level functions beside a class just for that class, and do not weaken encapsulation so Object.create() bare instances in specs work.
 
 ## Undo system
 
