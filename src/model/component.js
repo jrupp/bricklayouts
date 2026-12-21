@@ -1,3 +1,7 @@
+/*!
+ * Copyright (c) 2026 BrickLayouts. All rights reserved.
+ */
+
 import { Assets, BitmapText, Color, ColorMatrixFilter, Container, FederatedPointerEvent, Graphics, Sprite, TilingSprite } from "../pixi.mjs";
 import { LayoutController, TrackData, DataTypes } from '../controller/layoutController.js';
 import { ComponentGroup } from "./componentGroup.js";
@@ -279,9 +283,6 @@ export class Component extends Container {
       if (this.#bpColor === undefined) {
         this.sprite = new Sprite(Assets.get(baseData.alias));
       } else {
-        let tempTexture = Assets.get(baseData.alias);
-        ({ width: this.#width, height: this.#height } = {...{width: tempTexture.width, height: tempTexture.height}, ...this.baseData});
-        tempTexture = null;
         this.sprite = new Sprite(this._generateStructureOnBaseplateTexture());
       }
       this.sprite.anchor.set(0.5);
@@ -800,6 +801,12 @@ export class Component extends Container {
    * @returns {Texture} The generated texture for the structure on a baseplate
    */
   _generateStructureOnBaseplateTexture() {
+    // The plate is built at the structure texture's own size, as the sprite's
+    // scale is applied to the result. `baseData.width`/`height` are not used:
+    // they are in world units, so the scale would apply on top of them.
+    const structure = Assets.get(this.baseData.alias);
+    this.#width = structure.width;
+    this.#height = structure.height;
     /** @type {Texture} */
     let structureTexture = undefined;
     let structureAlias = `${this.baseData.alias}-${this.#bpColor.toHex()}`;
@@ -807,10 +814,14 @@ export class Component extends Container {
       structureTexture = Assets.get(structureAlias);
     } else {
       let tempContainer = new Container();
+      // Tiled at the inverse of the scale, so the studs are one stud apart once
+      // the sprite is scaled.
+      const tileScale = 1 / (this.baseData.scale || 1);
       let bpSprite = new TilingSprite({
         texture: Assets.get("baseplate"),
         width: this.#width,
-        height: this.#height
+        height: this.#height,
+        tileScale: { x: tileScale, y: tileScale }
       });
       if (this.#bpColor.toYiq() < 92) {
         // If the color is dark, we invert the stud color in the baseplate texture
@@ -853,7 +864,6 @@ export class Component extends Container {
     let tempTexture = Assets.get(this.baseData.alias);
     if (value !== void 0 && value !== '') {
       this.#bpColor = new Color(value);
-      ({ width: this.#width, height: this.#height } = {...{width: tempTexture.width, height: tempTexture.height}, ...this.baseData});
       this.sprite.texture = this._generateStructureOnBaseplateTexture();
     } else {
       this.#bpColor = undefined;
@@ -1292,15 +1302,16 @@ export class Component extends Container {
   /**
    * 
    * @param {SerializedComponent} data 
+   * @param {Set<String>} [extraAliases] Component type aliases that are valid even though they aren't in the track data yet
    * @returns {Boolean} True if data is valid, false otherwise
    */
-  static _validateImportData(data) {
+  static _validateImportData(data, extraAliases) {
     let validations = [
       data,
       data?.type,
       typeof data?.type === 'string',
       data?.type?.length > 0,
-      data?.type ? (LayoutController._instance?.trackData?.bundles[0].assets.some(a => a.alias === data.type) ?? Assets.get(data.type)) : false,
+      data?.type ? (extraAliases?.has(data.type) || (LayoutController._instance?.trackData?.bundles[0].assets.some(a => a.alias === data.type) ?? Assets.get(data.type))) : false,
       data?.pose,
       Pose._validateImportData(data?.pose),
       data?.connections,
