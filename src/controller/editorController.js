@@ -122,6 +122,20 @@ export class EditorController {
     this.#bindEditorEvents();
   }
 
+  /**
+   * Removes a dialog this controller built, with the overlay BeerCSS put just
+   * before it. BeerCSS only deactivates that overlay on close, and finds it
+   * again only as the dialog's previous sibling, so removing the dialog alone
+   * leaves the overlay in the page (and still covering it if the dialog was open).
+   * @param {HTMLDialogElement|null} dialog
+   */
+  static #removeDialog(dialog) {
+    if (!dialog) return;
+    const overlay = dialog.previousElementSibling;
+    if (overlay?.classList.contains('overlay')) overlay.remove();
+    dialog.remove();
+  }
+
   static #defaultBaseData() {
     return {
       alias: 'newComponent',
@@ -367,7 +381,7 @@ export class EditorController {
       return;
     }
 
-    document.getElementById('editorExitDialog')?.remove();
+    EditorController.#removeDialog(document.getElementById('editorExitDialog'));
     const dialog = document.createElement('dialog');
     dialog.className = 'no-padding border large-width surface-container-high small-round';
     dialog.id = 'editorExitDialog';
@@ -395,7 +409,7 @@ export class EditorController {
 
     let choice = null;
     dialog.addEventListener('close', () => {
-      dialog.remove();
+      EditorController.#removeDialog(dialog);
       if (choice === 'save') {
         // A commit already saving is joined, and it predates any change made
         // since it started, so those changes are committed once it has settled.
@@ -499,11 +513,11 @@ export class EditorController {
     const connectionsList = document.getElementById('componentEditorConnectionsList');
     if (connectionsList) connectionsList.innerHTML = '';
 
-    document.getElementById('editorSizeDialog')?.remove();
+    EditorController.#removeDialog(document.getElementById('editorSizeDialog'));
     this.#crop?.cancel();
     this.#crop = null;
-    document.getElementById('editorCropDialog')?.remove();
-    document.getElementById('editorExitDialog')?.remove();
+    EditorController.#removeDialog(document.getElementById('editorCropDialog'));
+    EditorController.#removeDialog(document.getElementById('editorExitDialog'));
     const connectionEditor = document.getElementById('connectionEditor');
     if (connectionEditor) {
       connectionEditor.classList.add('hidden');
@@ -549,10 +563,7 @@ export class EditorController {
   }
 
   #showSizeDialog() {
-    const existing = document.getElementById('editorSizeDialog');
-    if (existing) {
-      existing.remove();
-    }
+    EditorController.#removeDialog(document.getElementById('editorSizeDialog'));
     const dialog = document.createElement('dialog');
     dialog.className = 'no-padding border surface-container-high small-round';
     dialog.id = 'editorSizeDialog';
@@ -625,7 +636,7 @@ export class EditorController {
       if (!success) {
         this.layoutController.exitEditorMode();
       }
-      dialog.remove();
+      EditorController.#removeDialog(dialog);
     });
 
     const closeDialog = () => ui('#editorSizeDialog');
