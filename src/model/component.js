@@ -358,11 +358,7 @@ export class Component extends Container {
     } else {
       throw new Error(`Unsupported component type: ${this.baseData.type}`);
     }
-    if (this.baseData.type === DataTypes.TILEABLE) {
-      if (baseData.scale) {
-        this.sprite.scale.set(baseData.scale);
-      }
-    } else if (baseData.scale || baseData.textureRatio) {
+    if (baseData.scale || baseData.textureRatio) {
       this.sprite.scale.set(Component.spriteScale(baseData));
     }
 
@@ -794,11 +790,16 @@ export class Component extends Container {
   /**
    * The scale a sprite of this base data is drawn at. A MOC whose image was
    * shrunk to fit the GPU is drawn larger by as much, so it keeps its size;
-   * its saved `scale` stays the one for the full-size image.
+   * its saved `scale` stays the one for the full-size image. A tileable MOC
+   * makes up for the shrink in its tile scale instead, so its sprite keeps
+   * the saved scale.
    * @param {TrackData} baseData
    * @returns {Number}
    */
   static spriteScale(baseData) {
+    if (baseData.type === DataTypes.TILEABLE) {
+      return baseData.scale || 1;
+    }
     return (baseData.scale || 1) / (baseData.textureRatio || 1);
   }
 

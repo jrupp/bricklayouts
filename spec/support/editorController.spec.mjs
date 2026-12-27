@@ -943,6 +943,25 @@ describe("EditorController", function () {
       geiSpy.withArgs('componentBaseplateColor').and.returnValue(bpColor);
     });
 
+    it("draws a MOC shrunk to fit the GPU at its full image's size", function () {
+      Object.assign(controller.baseData, { type: 'track', textureRatio: 0.5 });
+      scaleInput.value = '2';
+
+      controller.onComponentSave();
+
+      expect(controller.baseData.scale).toBe(2);
+      expect(controller.newComp.sprite.scale.set).toHaveBeenCalledWith(4);
+    });
+
+    it("keeps a shrunk tileable MOC's sprite at its saved scale", function () {
+      // Its tile scale already makes up for the shrink.
+      Object.assign(controller.baseData, { type: 'tileable', textureRatio: 0.5 });
+
+      controller.onComponentSave();
+
+      expect(controller.newComp.sprite.scale.set).toHaveBeenCalledWith(1);
+    });
+
     it("keeps the committed flag when an admin saves without renaming", function () {
       nameInput.value = 'Renamed';
       controller.onComponentSave();

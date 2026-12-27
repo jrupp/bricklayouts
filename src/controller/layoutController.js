@@ -76,8 +76,8 @@ export { DataTypes };
  * @property {Number} [mine] Whether this track is user-created and should be shown in the "My MOCs" category (1 for true, 0 or undefined for false).
  * @property {Number} [textureRatio] For a MOC whose image was shrunk to fit the GPU, the
  *   texture's size over the image's. Never saved.
- * @property {String} [sourceTextureData] For such a MOC loaded from embedded texture data,
- *   that full-size data. Never saved.
+ * @property {String|Blob} [sourceImage] For such a MOC, the full-size image: the embedded
+ *   data URL, or the image fetched from `src`. Never saved.
  */
 let TrackData;
 export { TrackData };
@@ -3032,6 +3032,8 @@ export class LayoutController {
       // The texture's size over the source image's, when it had to shrink.
       let textureRatio = 1;
       let texture;
+      // The full-size image, kept for _serializeMocs if the texture shrank.
+      let sourceImage = moc.textureData;
       if (moc.textureData !== void 0 && moc.textureData !== null) {
         try {
           ({ texture, ratio: textureRatio } = await this._textureFromDataUrl(moc.textureData));
@@ -3046,7 +3048,9 @@ export class LayoutController {
         // to Assets.load, which would upload it at full size: how much it shrank
         // to fit the GPU must be known before any component is built from it.
         try {
-          ({ texture, ratio: textureRatio } = await this._textureFromUrl(moc.src));
+          ({
+            texture, ratio: textureRatio, blob: sourceImage,
+          } = await this._textureFromUrl(moc.src));
         } catch (error) {
           console.error(`Failed to load the image for custom MOC "${moc.alias}":`, error);
           continue;
@@ -3079,9 +3083,7 @@ export class LayoutController {
       // the image itself, which _serializeMocs saves instead of the texture.
       if (textureRatio !== 1) {
         newAsset.textureRatio = textureRatio;
-        if (moc.textureData !== void 0 && moc.textureData !== null) {
-          newAsset.sourceTextureData = moc.textureData;
-        }
+        newAsset.sourceImage = sourceImage;
       }
       // Only MOCs coming from the cloud carry an id; it is deliberately absent
       // from MOC_TRACK_KEYS so downloaded layouts stay portable between accounts.
@@ -3946,8 +3948,8 @@ export class LayoutController {
    * Fetch a server-supplied MOC image into a Texture, shrunk to fit the GPU if
    * need be, as _textureFromDataUrl does for an embedded one.
    * @param {String} url
-   * @returns {Promise<{texture: Texture, ratio: Number}>} The texture, and its
-   *   longer side over the image's, by which the MOC's scale is divided
+   * @returns {Promise<{texture: Texture, ratio: Number, blob: Blob}>} The
+   *   texture, its longer side over the image's, and the fetched image
    * @throws {Error} If the image cannot be fetched or decoded
    * @private
    */
@@ -3958,31 +3960,35 @@ export class LayoutController {
     if (!response.ok) {
       throw new Error(`Failed to fetch image: ${response.status}`);
     }
-    const decoded = await createImageBitmap(await response.blob());
+    const blob = await response.blob();
+    const decoded = await createImageBitmap(blob);
     const { bitmap, ratio } = await this._fitBitmapToGpu(decoded);
     // skipCache, as in _textureFromDataUrl.
-    return { texture: Texture.from(bitmap, true), ratio };
+    return { texture: Texture.from(bitmap, true), ratio, blob };
   }
 
   /**
    * The full-size image of a MOC whose texture was shrunk to fit the GPU, as a
-   * data URL: the embedded data it was loaded from, or its `src` fetched again.
-   * shortcut: keeps a shrunk embedded MOC's data URL in memory for the session;
-   * drop it if memory on small devices becomes a problem.
+   * data URL: the embedded data it was loaded from, or the image first fetched
+   * from its `src`. Not fetched again: a presigned `src` expires.
+   * shortcut: keeps each shrunk MOC's full-size image in memory for the
+   * session; drop it if memory on small devices becomes a problem.
    * @param {TrackData} track
    * @returns {Promise<String>}
-   * @throws {Error} If the image cannot be fetched or is not a supported type
+   * @throws {Error} If the image is not a supported type
    * @private
    */
   async _fullSizeTextureData(track) {
-    if (track.sourceTextureData) {
-      return track.sourceTextureData;
+    if (typeof track.sourceImage === 'string') {
+      return track.sourceImage;
     }
-    const response = await fetch(track.src);
-    if (!response.ok) {
-      throw new Error(`Failed to fetch image: ${response.status}`);
+    // Typed from its bytes, as the host's Content-Type may be missing.
+    const { checkMagicBytes } = await import('../utils/imageValidation.js');
+    const magic = checkMagicBytes(await track.sourceImage.arrayBuffer());
+    if (!magic.ok) {
+      throw new Error('Unsupported image type');
     }
-    const blob = await response.blob();
+    const blob = new Blob([track.sourceImage], { type: magic.mime });
     const dataUrl = await new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(reader.result);

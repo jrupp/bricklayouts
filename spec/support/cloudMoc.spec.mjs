@@ -538,6 +538,39 @@ describe("LayoutController MOC registration", function () {
       expect([image.width, image.height]).toEqual([12, 4]);
     });
 
+    it("saves a shrunk cloud MOC's image without fetching its src again", async function () {
+      // A presigned src expires, and the host may send no Content-Type.
+      const canvas = document.createElement('canvas');
+      canvas.width = 12;
+      canvas.height = 4;
+      const png = await new Promise((resolve) => { canvas.toBlob(resolve, 'image/png'); });
+      const untyped = new Blob([png]);
+      const realFetch = window.fetch.bind(window);
+      let served = false;
+      spyOn(window, 'fetch').and.callFake((url, ...rest) => {
+        if (!String(url).startsWith('https://img.example/')) {
+          return realFetch(url, ...rest);
+        }
+        const response = served ? new Response('', { status: 403 }) : new Response(untyped);
+        served = true;
+        return Promise.resolve(response);
+      });
+      await controller._loadLayoutMocs([
+        { alias: 'mocCloudImage', src: 'https://img.example/big.png', name: 'Cloud', scale: 2 },
+      ]);
+      controller.app = { renderer: { extract: { base64: jasmine.createSpy('base64') } } };
+
+      const [saved] = await controller._serializeMocs(['mocCloudImage']);
+
+      expect(saved.textureData.startsWith('data:image/png;base64,')).toBeTrue();
+      const image = new Image();
+      image.src = saved.textureData;
+      await image.decode();
+      expect([image.width, image.height]).toEqual([12, 4]);
+      expect(window.fetch.calls.allArgs().filter(([url]) => String(url)
+        .startsWith('https://img.example/')).length).toBe(1);
+    });
+
     it("draws a shrunk MOC at the size of its full image", async function () {
       const { track } = await loadCloudMoc(12, 4);
 
