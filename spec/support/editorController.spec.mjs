@@ -1837,7 +1837,7 @@ describe("EditorController", function () {
         expect(dialog.previousElementSibling.classList).toContain('active');
       });
 
-      it("leaves no overlay after being cancelled again and again", async function () {
+      it("leaves no overlay after being canceled again and again", async function () {
         for (let i = 1; i <= 3; i += 1) {
           controller.show(null);
           expect(document.getElementById('editorSizeDialog').open).toBeTrue();
