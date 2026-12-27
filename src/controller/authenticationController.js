@@ -1149,16 +1149,21 @@ class AuthenticationManager {
       const { LayoutController } = await import('./layoutController.js');
       const layoutController = LayoutController.getInstance();
 
-      // Dynamically import PRIVATE cloud modules
       const [
         { CloudStorageManager },
         { FileDialog },
         { ProfileModal }
-      ] = await Promise.all([
-        import('../cloud/cloudStorageController.js'),
-        import('../cloud/fileDialogController.js'),
-        import('../cloud/profileModal.js')
-      ]);
+      ] = await this._importPrivateCloudModules();
+
+      // A logout can land while the imports are in flight; it clears both
+      // handles, and recreating them here would leave them for a signed-out user.
+      if (!this.isAuthenticated || !this.hasCloudAccess) {
+        return null;
+      }
+      // Another call may have finished while this one was importing.
+      if (this.cloudFeatures) {
+        return this.cloudFeatures;
+      }
 
       // Initialize private cloud features, reusing the CloudStorageManager that
       // getCloudStorage() may already have created for MOC access.
@@ -1318,6 +1323,22 @@ class AuthenticationManager {
   // eslint-disable-next-line class-methods-use-this
   _importCloudStorageModule() {
     return import('../cloud/cloudStorageController.js');
+  }
+
+  /**
+   * Imports the private cloud modules loadPrivateCloudFeatures() builds from. A
+   * seam for the same reason as _importCloudStorageModule().
+   * @returns {Promise<Array<Object>>} The cloud storage, file dialog and profile
+   *   modal modules, in that order
+   * @private
+   */
+  // eslint-disable-next-line class-methods-use-this
+  _importPrivateCloudModules() {
+    return Promise.all([
+      import('../cloud/cloudStorageController.js'),
+      import('../cloud/fileDialogController.js'),
+      import('../cloud/profileModal.js'),
+    ]);
   }
 
 }

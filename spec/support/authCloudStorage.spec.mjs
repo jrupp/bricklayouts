@@ -3,6 +3,7 @@
  */
 
 import { AuthenticationManager } from '../../src/controller/authenticationController.js';
+import { LayoutController } from '../../src/controller/layoutController.js';
 
 describe('AuthenticationManager.getCloudStorage', function () {
   let authManager;
@@ -62,5 +63,65 @@ describe('AuthenticationManager.getCloudStorage', function () {
     authManager._importCloudStorageModule
       .and.callFake(() => Promise.resolve({ CloudStorageManager: FakeCloudStorageManager }));
     expect(await authManager.getCloudStorage()).toEqual(jasmine.any(FakeCloudStorageManager));
+  });
+});
+
+describe('AuthenticationManager.loadPrivateCloudFeatures', () => {
+  let authManager;
+  let finishImports;
+  /** Stand-ins for the private modules, which are not in the public repository. */
+  function FakeCloudStorageManager() {}
+  function FakeFileDialog() {
+    this.destroy = () => {};
+  }
+  const FakeProfileModal = { getInstance: () => ({}) };
+
+  beforeEach(() => {
+    authManager = new AuthenticationManager();
+    authManager.isAuthenticated = true;
+    authManager.hasCloudAccess = true;
+    spyOn(LayoutController, 'getInstance').and.returnValue({});
+    spyOn(authManager, '_importPrivateCloudModules').and.callFake(() => new Promise((resolve) => {
+      finishImports = () => resolve([
+        { CloudStorageManager: FakeCloudStorageManager },
+        { FileDialog: FakeFileDialog },
+        { ProfileModal: FakeProfileModal },
+      ]);
+    }));
+  });
+
+  /** Waits until the private imports have been asked for. */
+  async function importsStarted() {
+    for (let i = 0; i < 50 && !authManager._importPrivateCloudModules.calls.any(); i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise((resolve) => { setTimeout(resolve, 0); });
+    }
+    expect(authManager._importPrivateCloudModules).toHaveBeenCalled();
+  }
+
+  it('builds and keeps the cloud features for a signed-in user', async () => {
+    const loading = authManager.loadPrivateCloudFeatures();
+    await importsStarted();
+    finishImports();
+
+    const features = await loading;
+    expect(features.cloudStorage).toEqual(jasmine.any(FakeCloudStorageManager));
+    expect(features.fileDialog).toEqual(jasmine.any(FakeFileDialog));
+    expect(authManager.getCloudFeatures()).toBe(features);
+    expect(authManager.cloudStorage).toBe(features.cloudStorage);
+  });
+
+  it('does not recreate the features when a logout lands during the imports', async () => {
+    const loading = authManager.loadPrivateCloudFeatures();
+    await importsStarted();
+    // What logout does: drop the auth state and the cloud handles.
+    authManager.isAuthenticated = false;
+    authManager.hasCloudAccess = false;
+    authManager.clearCloudFeatures();
+    finishImports();
+
+    expect(await loading).toBeNull();
+    expect(authManager.getCloudFeatures()).toBeNull();
+    expect(authManager.cloudStorage).toBeNull();
   });
 });
