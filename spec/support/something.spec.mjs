@@ -10899,6 +10899,27 @@ describe("LayoutController", function() {
                 expect(serialized.bp_color).toBe("#c91a09");
             });
 
+            it("gives studded plates mipmaps, so studs survive being drawn smaller",
+                async function() {
+                // A baseplate, and a structure placed on one.
+                const plate = layoutController.trackData.bundles[0].assets
+                    .find((a) => a.alias === 'baseplate32x32');
+                const structure = layoutController.trackData.bundles[0].assets
+                    .find((a) => a.onbp !== undefined);
+                if (!plate || !structure) {
+                    pending("No baseplate or structure with onbp in manifest");
+                    return;
+                }
+                // Awaited: addComponent loads the texture first, and one left running
+                // would add its component during a later spec.
+                await layoutController.addComponent(plate);
+                await layoutController.addComponent(structure);
+                const [plateComp, structureComp] = layoutController.currentLayer.children;
+
+                expect(plateComp.sprite.texture.source.autoGenerateMipmaps).toBeTrue();
+                expect(structureComp.sprite.texture.source.autoGenerateMipmaps).toBeTrue();
+            });
+
             it("keeps a scaled MOC its own size when it is put on a baseplate", function() {
                 // A 100px image sized to 20x20 studs: scale 3.2, and a world
                 // size of 320 that the editor records as width and height.
@@ -12133,6 +12154,12 @@ describe("LayoutController", function() {
     });
 
     describe("refuseInEditorMode", function () {
+        afterEach(function () {
+            // Left on, it makes every later spec that reaches an editor-mode guard
+            // wait on the "exit the Editor" dialog.
+            layoutController.editorMode = false;
+        });
+
         it("shows the editor dialog and reports true while the editor is open", async function () {
             layoutController.editorMode = true;
             const dialogSpy = spyOn(layoutController, '_showEditorModeDialog').and.resolveTo();

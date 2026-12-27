@@ -767,6 +767,23 @@ export class Component extends Container {
   }
 
   /**
+   * Renders a studded plate into a texture that keeps its studs when drawn
+   * smaller than it was rendered. It is rendered at the screen's resolution, so
+   * on a high-DPI screen an image export, or zooming out, shrinks it; without
+   * mipmaps that skips pixels and the thin stud rings break up into dots.
+   * @param {Container} target What to render
+   * @param {Color} clearColor The plate color, behind the studs
+   * @returns {Texture}
+   */
+  static #renderStudTexture(target, clearColor) {
+    return LayoutController.getInstance().app.renderer.extract.texture({
+      target,
+      clearColor,
+      textureSourceOptions: { autoGenerateMipmaps: true },
+    });
+  }
+
+  /**
    * Generates the texture for the baseplate.
    * @returns {Texture} The generated baseplate texture.
    */
@@ -788,7 +805,7 @@ export class Component extends Container {
         filter.negative(true);
         tempSprite.filters = [filter];
       }
-      plateTexture = LayoutController.getInstance().app.renderer.extract.texture({target: tempSprite, clearColor: this.#color});
+      plateTexture = Component.#renderStudTexture(tempSprite, this.#color);
       Assets.cache.set(plateAlias, plateTexture);
       tempSprite.destroy();
       tempSprite = null;
@@ -832,7 +849,7 @@ export class Component extends Container {
       let tempSprite = new Sprite(Assets.get(this.baseData.alias));
       tempContainer.addChild(bpSprite);
       tempContainer.addChild(tempSprite);
-      structureTexture = LayoutController.getInstance().app.renderer.extract.texture({target: tempContainer, clearColor: this.#bpColor});
+      structureTexture = Component.#renderStudTexture(tempContainer, this.#bpColor);
       Assets.cache.set(structureAlias, structureTexture);
       tempSprite.destroy();
       bpSprite.destroy();
