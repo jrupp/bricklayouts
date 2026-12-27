@@ -554,6 +554,152 @@ describe("LayoutController", function() {
         });
     });
 
+    describe("exportLayout as an image", function() {
+        let layoutController;
+        let loading;
+        let extract;
+
+        const snackbarText = () => {
+            const snackbars = document.querySelectorAll('#cloudSnackbar');
+            return snackbars[snackbars.length - 1]?.querySelector('span')?.textContent;
+        };
+
+        const addTrackAt = (x, y) => {
+            const currentLayer = layoutController.currentLayer;
+            const trackData = layoutController.trackData.bundles[0].assets
+                .find((a) => a.alias == "railStraight9V");
+            currentLayer.addChild(new Component(trackData, new Pose(x, y, 0), currentLayer, {}));
+        };
+
+        const expectRestored = () => {
+            expect(loading.classList.contains('hidden')).toBeTrue();
+            expect(layoutController.workspace.scale.x).toBeCloseTo(0.07);
+            expect(layoutController.workspace.position.x).toBe(123);
+            expect(layoutController.workspace.position.y).toBe(456);
+            expect(layoutController.grid.scale.x).toBe(1);
+            expect(layoutController.subGrid.scale.x).toBe(1);
+        };
+
+        beforeEach(function() {
+            layoutController = window.layoutController;
+            layoutController.reset();
+            loading = document.createElement('main');
+            loading.classList.add('hidden');
+            geiSpy.withArgs('exportloading').and.returnValue(loading);
+            extract = layoutController.app.renderer.extract;
+            spyOn(extract, 'base64').and.resolveTo('data:,');
+            spyOn(extract, 'download');
+            spyOn(layoutController, '_maxTextureSize').and.returnValue(4096);
+            layoutController.workspace.scale.set(0.07);
+            layoutController.workspace.position.set(123, 456);
+        });
+
+        afterEach(function() {
+            geiSpy.withArgs('exportloading').and.callFake(() => document.createElement('main'));
+            layoutController.reset();
+        });
+
+        it("downloads a small layout at full size and restores the view", async function() {
+            addTrackAt(0, 0);
+            let scaleAtDownload;
+            extract.download.and.callFake(() => {
+                scaleAtDownload = layoutController.workspace.scale.x;
+                expect(loading.classList.contains('hidden')).toBeFalse();
+            });
+            await layoutController.exportLayout();
+            expect(extract.download).toHaveBeenCalledTimes(1);
+            expect(scaleAtDownload).toBe(1);
+            expectRestored();
+        });
+
+        it("shrinks a layout wider than the GPU's texture limit to fit it", async function() {
+            addTrackAt(0, 0);
+            addTrackAt(20000, 0);
+            let scaleAtDownload;
+            extract.download.and.callFake(() => {
+                scaleAtDownload = layoutController.workspace.scale.x;
+                expect(layoutController.workspace.width).toBeLessThan(4097);
+            });
+            await layoutController.exportLayout();
+            expect(extract.download).toHaveBeenCalledTimes(1);
+            expect(scaleAtDownload).toBeLessThan(1);
+            expectRestored();
+        });
+
+        it("repaints with a one-pixel extract, not the whole stage", async function() {
+            addTrackAt(0, 0);
+            await layoutController.exportLayout();
+            const options = extract.base64.calls.mostRecent().args[0];
+            expect(options.target).toBe(layoutController.app.stage);
+            expect(options.frame.width).toBe(1);
+            expect(options.frame.height).toBe(1);
+        });
+
+        it("refuses the reported layout with pieces very far apart, and restores the view",
+            async function() {
+                // drawGrid(true) is stubbed so that, if the size check is missing, the
+                // test fails at download rather than drawing a grid billions of px wide.
+                spyOn(layoutController, 'drawGrid');
+                addTrackAt(0, 0);
+                addTrackAt(25712456000, 26613494000);
+                await layoutController.exportLayout();
+                expect(extract.download).not.toHaveBeenCalled();
+                expect(layoutController.drawGrid).not.toHaveBeenCalledWith(true);
+                expect(snackbarText()).toBe('This layout is too spread out to export as an image');
+                expectRestored();
+            });
+
+        it("refuses a stage just past the smallest export scale", async function() {
+            spyOnProperty(layoutController.app.stage, 'width', 'get')
+                .and.returnValue(4096 * 1024 + 1);
+            spyOn(layoutController, 'drawGrid');
+            await layoutController.exportLayout();
+            expect(extract.download).not.toHaveBeenCalled();
+            expect(snackbarText()).toBe('This layout is too spread out to export as an image');
+            expectRestored();
+        });
+
+        it("still exports a stage exactly at the smallest export scale", async function() {
+            spyOnProperty(layoutController.app.stage, 'width', 'get').and.returnValue(4096 * 1024);
+            spyOn(layoutController, 'drawGrid');
+            await layoutController.exportLayout();
+            expect(extract.download).toHaveBeenCalledTimes(1);
+            expectRestored();
+        });
+
+        [Infinity, NaN].forEach((size) => {
+            it(`refuses a stage whose height is ${size}`, async function() {
+                spyOnProperty(layoutController.app.stage, 'height', 'get').and.returnValue(size);
+                spyOn(layoutController, 'drawGrid');
+                await layoutController.exportLayout();
+                expect(extract.download).not.toHaveBeenCalled();
+                expect(snackbarText()).toBe('This layout is too spread out to export as an image');
+                expectRestored();
+            });
+        });
+
+        it("hides the loading screen and restores the view when the download throws",
+            async function() {
+                addTrackAt(0, 0);
+                extract.download.and.throwError(new RangeError('Invalid typed array length'));
+                spyOn(console, 'error');
+                await layoutController.exportLayout();
+                expect(snackbarText()).toBe('Could not export the layout image');
+                expectRestored();
+            });
+
+        it("hides the loading screen and restores the view when the repaint extract fails",
+            async function() {
+                addTrackAt(0, 0);
+                extract.base64.and.rejectWith(new RangeError('Invalid typed array length'));
+                spyOn(console, 'error');
+                await layoutController.exportLayout();
+                expect(extract.download).not.toHaveBeenCalled();
+                expect(snackbarText()).toBe('Could not export the layout image');
+                expectRestored();
+            });
+    });
+
     describe("LayoutLayer.serialize", function () {
         // **Feature: permanent-component-groups, Property 13: Layers with permanent groups serialize with groups array**
         // **Validates: Requirements 3.2**
