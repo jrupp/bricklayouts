@@ -3904,18 +3904,30 @@ export class LayoutController {
       // Refuse a layout that would need to shrink below this scale to fit the GPU: a stud
       // (16 px) would be under 1/64 px, so the image would show nothing. At 4096 px this
       // still allows a layout 262,144 studs (about 2 km) across. Checked before
-      // drawGrid(true), whose work grows with the layout's size. Written as !(a <= b) so
-      // that NaN and Infinity are refused too.
+      // drawGrid(true), whose work grows with the layout's size, on the layout's own
+      // bounds: the stage still holds the on-screen grid at this point. A NaN or
+      // Infinity size fails the <= test, so it is refused too.
       const minScale = 1 / 1024;
-      const largest = Math.max(this.app.stage.width, this.app.stage.height);
-      if (!(largest * minScale <= maxTextureSize)) {
+      const tooSpreadOut = (width, height) => {
+        if (Math.max(width, height) * minScale <= maxTextureSize) {
+          return false;
+        }
         showSnackbar('This layout is too spread out to export as an image', 'error');
+        return true;
+      };
+      const layoutBounds = this.workspace.getLocalBounds();
+      if (tooSpreadOut(layoutBounds.width, layoutBounds.height)) {
         return;
       }
       this.drawGrid(true);
       // Adjust scale so we don't exceed the GPU's maximum texture size
       const stageWidth = this.app.stage.width;
       const stageHeight = this.app.stage.height;
+      // Checked again on what will be extracted: the export grid rounds the layout's
+      // bounds out to whole grid cells.
+      if (tooSpreadOut(stageWidth, stageHeight)) {
+        return;
+      }
 
       let rescale = 1.0;
       if (stageWidth > maxTextureSize || stageHeight > maxTextureSize) {

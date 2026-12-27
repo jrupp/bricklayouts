@@ -12,7 +12,7 @@ import { Pose } from "../../src/model/pose.js";
 import { upgradeLayout } from "../../src/utils/layoutUpgrade.js";
 import { EDITOR_LAYOUT_KEY } from "../../src/utils/preservationKeys.js";
 import {
-    Application, Assets, Color, Graphics, path, RenderLayer, Sprite, Texture, TilingSprite
+    Application, Assets, Bounds, Color, Graphics, path, RenderLayer, Sprite, Texture, TilingSprite
 } from '../../src/pixi.mjs';
 import { ComponentGroup } from "../../src/model/componentGroup.js";
 import * as fc from './lib/fast-check.mjs';
@@ -626,6 +626,13 @@ describe("LayoutController", function() {
             expectRestored();
         });
 
+        it("exports a small layout placed far from the origin", async function() {
+            addTrackAt(5000000, 0);
+            await layoutController.exportLayout();
+            expect(extract.download).toHaveBeenCalledTimes(1);
+            expectRestored();
+        });
+
         it("repaints with a one-pixel extract, not the whole stage", async function() {
             addTrackAt(0, 0);
             await layoutController.exportLayout();
@@ -649,9 +656,9 @@ describe("LayoutController", function() {
                 expectRestored();
             });
 
-        it("refuses a stage just past the smallest export scale", async function() {
-            spyOnProperty(layoutController.app.stage, 'width', 'get')
-                .and.returnValue(4096 * 1024 + 1);
+        it("refuses a layout just past the smallest export scale", async function() {
+            spyOn(layoutController.workspace, 'getLocalBounds')
+                .and.returnValue(new Bounds(0, 0, 4096 * 1024 + 1, 10));
             spyOn(layoutController, 'drawGrid');
             await layoutController.exportLayout();
             expect(extract.download).not.toHaveBeenCalled();
@@ -659,8 +666,21 @@ describe("LayoutController", function() {
             expectRestored();
         });
 
-        it("still exports a stage exactly at the smallest export scale", async function() {
-            spyOnProperty(layoutController.app.stage, 'width', 'get').and.returnValue(4096 * 1024);
+        it("refuses when the stage to extract is past the smallest export scale",
+            async function() {
+                addTrackAt(0, 0);
+                spyOnProperty(layoutController.app.stage, 'width', 'get')
+                    .and.returnValue(4096 * 1024 + 1);
+                spyOn(layoutController, 'drawGrid');
+                await layoutController.exportLayout();
+                expect(extract.download).not.toHaveBeenCalled();
+                expect(snackbarText()).toBe('This layout is too spread out to export as an image');
+                expectRestored();
+            });
+
+        it("still exports a layout exactly at the smallest export scale", async function() {
+            spyOn(layoutController.workspace, 'getLocalBounds')
+                .and.returnValue(new Bounds(0, 0, 4096 * 1024, 10));
             spyOn(layoutController, 'drawGrid');
             await layoutController.exportLayout();
             expect(extract.download).toHaveBeenCalledTimes(1);
@@ -668,8 +688,9 @@ describe("LayoutController", function() {
         });
 
         [Infinity, NaN].forEach((size) => {
-            it(`refuses a stage whose height is ${size}`, async function() {
-                spyOnProperty(layoutController.app.stage, 'height', 'get').and.returnValue(size);
+            it(`refuses a layout whose height is ${size}`, async function() {
+                spyOn(layoutController.workspace, 'getLocalBounds')
+                    .and.returnValue(new Bounds(0, 0, 10, size));
                 spyOn(layoutController, 'drawGrid');
                 await layoutController.exportLayout();
                 expect(extract.download).not.toHaveBeenCalled();
