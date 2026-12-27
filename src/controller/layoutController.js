@@ -4774,7 +4774,12 @@ export class LayoutController {
     const unloaded = neededAliases.filter(a => !Assets.cache.has(a));
     // Assets turns a key it does not know into a URL and fetches it, so a type
     // naming a MOC that failed to register (bad textureData) must not reach it.
-    const unregistered = unloaded.filter(a => !Assets.resolver.hasKey(a));
+    // Components are built from the base data, so a type missing from it (such
+    // as a MOC refused for reusing an internal alias) must also stop the import
+    // here, before reset() clears the current layout.
+    const known = new Set(this.trackData.bundles[0].assets.map((track) => track.alias));
+    const unregistered = neededAliases.filter((a) => !known.has(a)
+      || (!Assets.cache.has(a) && !Assets.resolver.hasKey(a)));
     if (unregistered.length > 0) {
       throw new Error(`Layout uses unavailable components: ${unregistered.join(', ')}`);
     }
