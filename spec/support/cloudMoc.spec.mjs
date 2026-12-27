@@ -472,5 +472,97 @@ describe("LayoutController MOC registration", function () {
       expect([texture.width, texture.height]).toEqual([4, 2]);
       expect(track.scale).toBe(2);
     });
+
+    it("scales up a shrunk MOC that has no scale, which draws at 1", async function () {
+      await serveImages(12, 4);
+
+      await controller._loadLayoutMocs([
+        { alias: 'mocCloudImage', src: 'https://img.example/big.png', name: 'Cloud' },
+      ]);
+
+      expect(assets[0].scale).toBe(2);
+    });
+
+    it("leaves a MOC with no scale alone when its image fits", async function () {
+      await serveImages(4, 2);
+
+      await controller._loadLayoutMocs([
+        { alias: 'mocCloudImage', src: 'https://img.example/small.png', name: 'Cloud' },
+      ]);
+
+      expect(assets[0].scale).toBeUndefined();
+    });
+  });
+
+  describe("_loadLayoutMocs registering one alias twice at once", function () {
+    let controller;
+    let assets;
+    let textureData;
+    let release;
+    let held;
+
+    beforeEach(async function () {
+      controller = Object.create(LayoutController.prototype);
+      assets = [];
+      controller.trackData = { bundles: [{ assets }] };
+      spyOn(controller, 'createComponentBrowser').and.stub();
+      spyOn(controller, '_maxTextureSize').and.returnValue(4096);
+      spyOn(controller, 'extractTrackImage').and.resolveTo(null);
+      await serveImages(4, 2);
+      spyOn(controller, '_textureFromUrl').and.callThrough();
+      spyOn(controller, '_textureFromDataUrl').and.callThrough();
+      const canvas = document.createElement('canvas');
+      canvas.width = 8;
+      canvas.height = 8;
+      textureData = canvas.toDataURL('image/png');
+      held = new Promise((resolve) => { release = resolve; });
+    });
+
+    afterEach(function () {
+      uncache(assets);
+    });
+
+    /** Hold the named image loader back until release() is called. */
+    const holdBack = (name) => {
+      const load = LayoutController.prototype[name];
+      controller[name].and.callFake(async (...args) => {
+        await held;
+        return load.apply(controller, args);
+      });
+    };
+
+    it("drops a cloud image that finishes after a local import took the alias", async function () {
+      holdBack('_textureFromUrl');
+
+      const cloud = controller._loadLayoutMocs([
+        { alias: 'mocShared', src: 'https://img.example/s.png', name: 'Cloud' },
+      ]);
+      await controller._loadLayoutMocs([{ alias: 'mocShared', textureData, name: 'Local' }]);
+      release();
+      await cloud;
+
+      expect(assets.map((t) => t.name)).toEqual(['Local']);
+      expect(Assets.cache.get('mocShared').width).toBe(8);
+      const { texture } = await controller._textureFromUrl.calls.mostRecent().returnValue;
+      expect(texture.destroyed).toBeTrue();
+    });
+
+    it("drops an embedded image that finishes after a cloud listing took it", async function () {
+      holdBack('_textureFromDataUrl');
+
+      const local = controller._loadLayoutMocs([
+        { alias: 'mocShared', textureData, name: 'Local' },
+      ]);
+      await controller._loadLayoutMocs([
+        { alias: 'mocShared', src: 'https://img.example/s.png', name: 'Cloud' },
+      ]);
+      release();
+      await local;
+
+      expect(assets.map((t) => t.name)).toEqual(['Cloud']);
+      expect(Assets.cache.get('mocShared').width).toBe(4);
+      const { texture } = await controller._textureFromDataUrl.calls.mostRecent().returnValue;
+      expect(texture.destroyed).toBeTrue();
+    });
   });
 });

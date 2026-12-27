@@ -3013,13 +3013,10 @@ export class LayoutController {
       const newAsset = { src: '' };
       // The texture's width over the source image's, when it had to shrink.
       let textureRatio = 1;
+      let texture;
       if (moc.textureData !== void 0 && moc.textureData !== null) {
         try {
-          // Only cache on success: caching an undefined texture would leave the
-          // alias looking loaded to Assets.cache.has() checks further down.
-          const { texture, ratio } = await this._textureFromDataUrl(moc.textureData);
-          Assets.cache.set(moc.alias, texture);
-          textureRatio = ratio;
+          ({ texture, ratio: textureRatio } = await this._textureFromDataUrl(moc.textureData));
         } catch (error) {
           console.error(`Failed to load texture for custom MOC "${moc.alias}":`, error);
           continue;
@@ -3032,9 +3029,7 @@ export class LayoutController {
         // the GPU changes the MOC's scale, which must be set before any
         // component is built from it.
         try {
-          const { texture, ratio } = await this._textureFromUrl(moc.src);
-          Assets.cache.set(moc.alias, texture);
-          textureRatio = ratio;
+          ({ texture, ratio: textureRatio } = await this._textureFromUrl(moc.src));
         } catch (error) {
           console.error(`Failed to load the image for custom MOC "${moc.alias}":`, error);
           continue;
@@ -3044,14 +3039,24 @@ export class LayoutController {
         console.warn(`Custom MOC "${moc.alias}" has no texture data or source; it will be omitted from the layout`);
         continue;
       }
+      // Another registration (a cloud listing and a layout import can overlap)
+      // may have taken the alias while this image loaded; the first one keeps it.
+      if (assets.some((t) => t.alias === moc.alias) || Assets.cache.has(moc.alias)) {
+        texture.destroy(true);
+        continue;
+      }
+      // Only cached once loaded: caching an undefined texture would leave the
+      // alias looking loaded to Assets.cache.has() checks further down.
+      Assets.cache.set(moc.alias, texture);
       MOC_TRACK_KEYS.forEach((key) => {
         if (moc[key] !== void 0) {
           newAsset[key] = moc[key];
         }
       });
-      // A texture shrunk to fit the GPU is drawn larger to keep its size.
-      if (textureRatio !== 1 && typeof newAsset.scale === 'number') {
-        newAsset.scale /= textureRatio;
+      // A texture shrunk to fit the GPU is drawn larger to keep its size. An
+      // omitted scale is drawn at 1 by Component.
+      if (textureRatio !== 1 && (newAsset.scale === void 0 || typeof newAsset.scale === 'number')) {
+        newAsset.scale = (newAsset.scale ?? 1) / textureRatio;
       }
       // Only MOCs coming from the cloud carry an id; it is deliberately absent
       // from MOC_TRACK_KEYS so downloaded layouts stay portable between accounts.
