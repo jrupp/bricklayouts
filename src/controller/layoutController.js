@@ -2994,7 +2994,6 @@ export class LayoutController {
     /** @type {Array<TrackData>} */
     const assets = this.trackData.bundles[0].assets;
     let added = false;
-    const needToLoad = new Array();
     for (const moc of mocs) {
       if (!moc?.alias || typeof moc.alias !== 'string' || assets.some((t) => t.alias === moc.alias)) {
         continue;
@@ -3012,7 +3011,7 @@ export class LayoutController {
       }
       /** @type {TrackData} */
       const newAsset = { src: '' };
-      // The texture's width over the embedded image's, when it had to shrink.
+      // The texture's width over the source image's, when it had to shrink.
       let textureRatio = 1;
       if (moc.textureData !== void 0 && moc.textureData !== null) {
         try {
@@ -3027,10 +3026,20 @@ export class LayoutController {
         }
       } else if (moc.src !== void 0 && moc.src !== null) {
         // Only server-supplied MOCs reach this branch (cloud/public layouts and
-        // listMocs); the URL is loaded as-is, so _validateImportData keeps `src`
-        // out of untrusted local layout files.
+        // listMocs); the URL is fetched as-is, so _validateImportData keeps `src`
+        // out of untrusted local layout files. It is loaded now rather than left
+        // to Assets.load, which would upload it at full size: the shrink to fit
+        // the GPU changes the MOC's scale, which must be set before any
+        // component is built from it.
+        try {
+          const { texture, ratio } = await this._textureFromUrl(moc.src);
+          Assets.cache.set(moc.alias, texture);
+          textureRatio = ratio;
+        } catch (error) {
+          console.error(`Failed to load the image for custom MOC "${moc.alias}":`, error);
+          continue;
+        }
         newAsset.src = moc.src;
-        Assets.add({alias: moc.alias, src: moc.src});
       } else {
         console.warn(`Custom MOC "${moc.alias}" has no texture data or source; it will be omitted from the layout`);
         continue;
@@ -3068,19 +3077,11 @@ export class LayoutController {
         continue;
       }
       assets.push(newAsset);
-      if (Assets.cache.has(moc.alias)) {
-        newAsset.image = await this.extractTrackImage(newAsset);
-      } else {
-        newAsset.image = this._createPlaceholderImage(newAsset);
-        needToLoad.push(moc.alias);
-      }
+      newAsset.image = await this.extractTrackImage(newAsset);
       added = true;
     }
     if (added) {
       this.createComponentBrowser();
-      if (needToLoad.length > 0) {
-        this._backgroundLoadRemaining(needToLoad);
-      }
     }
   }
 
@@ -3885,6 +3886,27 @@ export class LayoutController {
       decoded.close?.();
       throw new Error('Texture is too large');
     }
+    const { bitmap, ratio } = await this._fitBitmapToGpu(decoded);
+    return { texture: Texture.from(bitmap), ratio };
+  }
+
+  /**
+   * Fetch a server-supplied MOC image into a Texture, shrunk to fit the GPU if
+   * need be, as _textureFromDataUrl does for an embedded one.
+   * @param {String} url
+   * @returns {Promise<{texture: Texture, ratio: Number}>} The texture, and its
+   *   width over the image's, by which the MOC's scale is divided
+   * @throws {Error} If the image cannot be fetched or decoded
+   * @private
+   */
+  async _textureFromUrl(url) {
+    // A CORS fetch, as Assets.load makes for an image URL; WebGL refuses a
+    // cross-origin image without CORS anyway.
+    const response = await fetch(url);
+    if (!response.ok) {
+      throw new Error(`Failed to fetch image: ${response.status}`);
+    }
+    const decoded = await createImageBitmap(await response.blob());
     const { bitmap, ratio } = await this._fitBitmapToGpu(decoded);
     return { texture: Texture.from(bitmap), ratio };
   }

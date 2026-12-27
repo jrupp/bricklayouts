@@ -13,14 +13,57 @@ import { Assets } from "../../src/pixi.mjs";
  * The cloud sync itself is covered by spec/cloud/cloudMocSync.spec.mjs.
  */
 describe("LayoutController MOC registration", function () {
+  /**
+   * Serve every https://img.example/ URL as a PNG of the given size, standing in
+   * for the cloud image host. Other URLs, data URLs included, are fetched as usual.
+   * @param {Number} [width=4]
+   * @param {Number} [height=2]
+   */
+  async function serveImages(width = 4, height = 2) {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const blob = await new Promise((resolve) => { canvas.toBlob(resolve, 'image/png'); });
+    const realFetch = window.fetch.bind(window);
+    spyOn(window, 'fetch').and.callFake((url, ...rest) => (
+      String(url).startsWith('https://img.example/')
+        ? Promise.resolve(new Response(blob, { headers: { 'Content-Type': 'image/png' } }))
+        : realFetch(url, ...rest)));
+  }
+
+  /**
+   * Drop the textures registered tracks left cached, so their aliases are free
+   * for the next test.
+   * @param {Array<{alias: String}>} assets
+   */
+  function uncache(assets) {
+    assets.forEach(({ alias }) => {
+      if (Assets.cache.has(alias)) {
+        Assets.cache.get(alias).destroy?.(true);
+        Assets.cache.remove(alias);
+      }
+    });
+  }
+
   describe("_loadLayoutMocs cloud ids", function () {
-    it("stamps the cloud id onto tracks that carry one", async function () {
-      const controller = Object.create(LayoutController.prototype);
-      const assets = [];
+    let controller;
+    let assets;
+
+    beforeEach(async function () {
+      controller = Object.create(LayoutController.prototype);
+      assets = [];
       controller.trackData = { bundles: [{ assets }] };
       spyOn(controller, 'createComponentBrowser').and.stub();
-      spyOn(controller, '_backgroundLoadRemaining').and.stub();
+      spyOn(controller, '_maxTextureSize').and.returnValue(4096);
+      spyOn(controller, 'extractTrackImage').and.resolveTo(null);
+      await serveImages();
+    });
 
+    afterEach(function () {
+      uncache(assets);
+    });
+
+    it("stamps the cloud id onto tracks that carry one", async function () {
       await controller._loadLayoutMocs([
         { alias: 'mocuuid-9', mocId: 'uuid-9', src: 'https://img.example/b.png', name: 'B' },
         { alias: 'localMoc', textureData: null, src: 'https://img.example/c.png', name: 'C' },
@@ -31,12 +74,6 @@ describe("LayoutController MOC registration", function () {
     });
 
     it("does not stamp a non-string mocId onto a track", async function () {
-      const controller = Object.create(LayoutController.prototype);
-      const assets = [];
-      controller.trackData = { bundles: [{ assets }] };
-      spyOn(controller, 'createComponentBrowser').and.stub();
-      spyOn(controller, '_backgroundLoadRemaining').and.stub();
-
       await controller._loadLayoutMocs([
         {
           alias: 'forged', mocId: { toString: () => 'evil' },
@@ -54,13 +91,19 @@ describe("LayoutController MOC registration", function () {
     let controller;
     let assets;
 
-    beforeEach(function () {
+    beforeEach(async function () {
       controller = Object.create(LayoutController.prototype);
       assets = [];
       controller.trackData = { bundles: [{ assets }] };
       spyOn(controller, 'createComponentBrowser').and.stub();
-      spyOn(controller, '_backgroundLoadRemaining').and.stub();
+      spyOn(controller, '_maxTextureSize').and.returnValue(4096);
+      spyOn(controller, 'extractTrackImage').and.resolveTo(null);
       spyOn(console, 'warn');
+      await serveImages();
+    });
+
+    afterEach(function () {
+      uncache(assets);
     });
 
     it("keeps the supplied name", async function () {
@@ -102,22 +145,19 @@ describe("LayoutController MOC registration", function () {
     let controller;
     let assets;
 
-    beforeEach(function () {
+    beforeEach(async function () {
       controller = Object.create(LayoutController.prototype);
       assets = [];
       controller.trackData = { bundles: [{ assets }] };
       spyOn(controller, 'createComponentBrowser').and.stub();
-      spyOn(controller, '_backgroundLoadRemaining').and.stub();
+      spyOn(controller, '_maxTextureSize').and.returnValue(4096);
       spyOn(controller, 'extractTrackImage').and.returnValue(Promise.resolve({}));
       spyOn(console, 'error');
+      await serveImages();
     });
 
     afterEach(function () {
-      ['brokenMoc', 'dupeMoc'].forEach((alias) => {
-        if (Assets.cache.has(alias)) {
-          Assets.cache.remove(alias);
-        }
-      });
+      uncache([...assets, { alias: 'brokenMoc' }]);
     });
 
     it("caches nothing when the embedded texture cannot be decoded", async function () {
@@ -129,17 +169,29 @@ describe("LayoutController MOC registration", function () {
       expect(Assets.cache.has('brokenMoc')).toBeFalse();
     });
 
-    it("still background-loads an alias whose embedded texture failed earlier", async function () {
+    it("still registers an alias whose embedded texture failed earlier", async function () {
       await controller._loadLayoutMocs([
         { alias: 'dupeMoc', textureData: 'not-a-data-url', name: 'Broken' },
         { alias: 'dupeMoc', src: 'https://img.example/d.png', name: 'Good' },
       ]);
 
       expect(assets.map((t) => t.alias)).toEqual(['dupeMoc']);
-      // A poisoned cache entry would make this look already-loaded and send it
-      // through extractTrackImage with an undefined texture.
-      expect(controller.extractTrackImage).not.toHaveBeenCalled();
-      expect(controller._backgroundLoadRemaining).toHaveBeenCalledWith(['dupeMoc']);
+      // A poisoned cache entry would have the reserved-alias check refuse the
+      // second entry, or hand extractTrackImage an undefined texture.
+      expect(Assets.cache.get('dupeMoc').width).toBe(4);
+      expect(controller.extractTrackImage).toHaveBeenCalledTimes(1);
+    });
+
+    it("omits a cloud MOC whose image cannot be fetched", async function () {
+      window.fetch.and.resolveTo(new Response('', { status: 403 }));
+
+      await controller._loadLayoutMocs([
+        { alias: 'brokenMoc', src: 'https://img.example/gone.png', name: 'Gone' },
+      ]);
+
+      expect(assets.length).toBe(0);
+      expect(Assets.cache.has('brokenMoc')).toBeFalse();
+      expect(console.error).toHaveBeenCalled();
     });
 
     it("omits a MOC with malformed connections and still registers the rest", async function () {
@@ -162,7 +214,7 @@ describe("LayoutController MOC registration", function () {
     let savedOutline;
     let textureData;
 
-    beforeEach(function () {
+    beforeEach(async function () {
       controller = Object.create(LayoutController.prototype);
       assets = [];
       controller.trackData = {
@@ -172,10 +224,10 @@ describe("LayoutController MOC registration", function () {
         ],
       };
       spyOn(controller, 'createComponentBrowser').and.stub();
-      spyOn(controller, '_backgroundLoadRemaining').and.stub();
       spyOn(controller, '_maxTextureSize').and.returnValue(4096);
       spyOn(controller, 'extractTrackImage').and.resolveTo(null);
       spyOn(console, 'warn');
+      await serveImages();
       // Other specs may have loaded the real outline; each test sets its own state.
       savedOutline = null;
       if (Assets.cache.has('photoOutlineSvg')) {
@@ -232,13 +284,12 @@ describe("LayoutController MOC registration", function () {
     it("does not register a server MOC over an internal asset", async function () {
       const original = { standIn: true };
       Assets.cache.set('photoOutlineSvg', original);
-      spyOn(Assets, 'add').and.callThrough();
 
       await controller._loadLayoutMocs([
         { alias: 'photoOutlineSvg', src: 'https://img.example/evil.png', name: 'Evil' },
       ]);
 
-      expect(Assets.add).not.toHaveBeenCalled();
+      expect(window.fetch).not.toHaveBeenCalled();
       expect(Assets.cache.get('photoOutlineSvg')).toBe(original);
       expect(assets.length).toBe(0);
     });
@@ -362,6 +413,64 @@ describe("LayoutController MOC registration", function () {
       expect(assets.find((t) => t.alias === 'bigMoc').scale).toBe(4);
       Assets.cache.get('bigMoc')?.destroy(true);
       Assets.cache.remove('bigMoc');
+    });
+  });
+
+  describe("_loadLayoutMocs with a cloud image and a GPU limit", function () {
+    let controller;
+    let assets;
+
+    /**
+     * Register one cloud MOC of scale 2 whose image is the given size, on a GPU
+     * whose limit is 6 pixels.
+     */
+    async function loadCloudMoc(width, height) {
+      await serveImages(width, height);
+      await controller._loadLayoutMocs([
+        { alias: 'mocCloudImage', src: 'https://img.example/big.png', name: 'Cloud', scale: 2 },
+      ]);
+      return { track: assets[0], texture: Assets.cache.get('mocCloudImage') };
+    }
+
+    beforeEach(function () {
+      controller = Object.create(LayoutController.prototype);
+      assets = [];
+      controller.trackData = { bundles: [{ assets }] };
+      spyOn(controller, 'createComponentBrowser').and.stub();
+      spyOn(controller, '_maxTextureSize').and.returnValue(6);
+      spyOn(controller, 'extractTrackImage').and.resolveTo(null);
+    });
+
+    afterEach(function () {
+      uncache(assets);
+    });
+
+    it("shrinks a wide image to the limit and scales the MOC up to match", async function () {
+      const { track, texture } = await loadCloudMoc(12, 4);
+
+      expect([texture.width, texture.height]).toEqual([6, 2]);
+      expect(track.scale).toBe(4);
+    });
+
+    it("shrinks a tall image to the limit and scales the MOC up to match", async function () {
+      const { track, texture } = await loadCloudMoc(4, 12);
+
+      expect([texture.width, texture.height]).toEqual([2, 6]);
+      expect(track.scale).toBe(4);
+    });
+
+    it("leaves an image exactly at the limit and its scale alone", async function () {
+      const { track, texture } = await loadCloudMoc(6, 3);
+
+      expect([texture.width, texture.height]).toEqual([6, 3]);
+      expect(track.scale).toBe(2);
+    });
+
+    it("leaves a smaller image and its scale alone", async function () {
+      const { track, texture } = await loadCloudMoc(4, 2);
+
+      expect([texture.width, texture.height]).toEqual([4, 2]);
+      expect(track.scale).toBe(2);
     });
   });
 });

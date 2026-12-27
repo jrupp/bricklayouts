@@ -11456,20 +11456,64 @@ describe("LayoutController", function() {
                 expect(loadedAliases(loadSpy)).not.toContain(alias);
             });
 
-            it("still loads a server MOC with a src by its alias", async function() {
+            /**
+             * Serve https://cdn.invalid/moc.png as a PNG of the given size, standing
+             * in for the cloud image host.
+             */
+            const serveServerImage = async (width, height) => {
+                const canvas = document.createElement('canvas');
+                canvas.width = width;
+                canvas.height = height;
+                const blob = await new Promise((resolve) => {
+                    canvas.toBlob(resolve, 'image/png');
+                });
+                const realFetch = window.fetch.bind(window);
+                spyOn(window, 'fetch').and.callFake((url, ...rest) => (
+                    url === 'https://cdn.invalid/moc.png'
+                        ? Promise.resolve(new Response(blob)) : realFetch(url, ...rest)));
+            };
+
+            // Not destroyed: the imported layout still draws it until the next import.
+            const uncache = (alias) => {
+                if (Assets.cache.has(alias)) {
+                    Assets.cache.remove(alias);
+                }
+            };
+
+            it("loads a server MOC's image from its src, never its alias", async function() {
                 const alias = 'serverMoc https://cdn.invalid/moc.png?x=1';
-                const loadSpy = spyOn(Assets, 'load').and.resolveTo();
-                // Registration itself is Pixi's; keep the fake URL out of its resolver.
-                const addSpy = spyOn(Assets, 'add');
-                spyOn(Assets.resolver, 'hasKey').and.callFake((key) => key === alias);
+                const loadSpy = spyOn(Assets, 'load').and.callThrough();
+                await serveServerImage(4, 2);
                 const data = layoutWithMoc({
                     alias, name: 'Server', src: 'https://cdn.invalid/moc.png',
                 });
 
-                await layoutController._importLayout(data).catch(() => {});
+                await layoutController._importLayout(data);
 
-                expect(addSpy).toHaveBeenCalledWith({ alias, src: 'https://cdn.invalid/moc.png' });
-                expect(loadedAliases(loadSpy)).toContain(alias);
+                expect(window.fetch).toHaveBeenCalledWith('https://cdn.invalid/moc.png');
+                expect(loadedAliases(loadSpy)).not.toContain(alias);
+                expect(layoutController.currentLayer.children
+                    .some((c) => c.baseData?.alias === alias)).toBeTrue();
+                uncache(alias);
+            });
+
+            it("fits a server MOC's image to the GPU and keeps its size", async function() {
+                const alias = 'serverMocTooBig';
+                spyOn(layoutController, '_maxTextureSize').and.returnValue(6);
+                await serveServerImage(12, 4);
+                const data = layoutWithMoc({
+                    alias, name: 'Server', scale: 2, src: 'https://cdn.invalid/moc.png',
+                });
+
+                await layoutController._importLayout(data);
+
+                const texture = Assets.cache.get(alias);
+                expect([texture.width, texture.height]).toEqual([6, 2]);
+                const component = layoutController.currentLayer.children
+                    .find((c) => c.baseData?.alias === alias);
+                // 12 pixels at scale 2, as on a GPU that fits the whole image.
+                expect(component.sprite.width).toBeCloseTo(24, 5);
+                uncache(alias);
             });
 
             it("imports a valid local MOC with textureData", async function() {
