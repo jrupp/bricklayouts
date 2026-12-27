@@ -3088,8 +3088,12 @@ export class LayoutController {
         }
         continue;
       }
+      // A placeholder first: the browser can be rebuilt while the real image is
+      // extracted (another registration, a category or search change), and the
+      // track must be in `assets` by then so an overlapping one is refused.
+      newAsset.image = this._createPlaceholderImage(newAsset);
       assets.push(newAsset);
-      newAsset.image = await this.extractTrackImage(newAsset);
+      this._replacePlaceholderImage(newAsset, await this.extractTrackImage(newAsset));
       added = true;
     }
     if (added) {

@@ -55,7 +55,7 @@ describe("LayoutController MOC registration", function () {
       controller.trackData = { bundles: [{ assets }] };
       spyOn(controller, 'createComponentBrowser').and.stub();
       spyOn(controller, '_maxTextureSize').and.returnValue(4096);
-      spyOn(controller, 'extractTrackImage').and.resolveTo(null);
+      spyOn(controller, 'extractTrackImage').and.resolveTo(new Image());
       await serveImages();
     });
 
@@ -97,7 +97,7 @@ describe("LayoutController MOC registration", function () {
       controller.trackData = { bundles: [{ assets }] };
       spyOn(controller, 'createComponentBrowser').and.stub();
       spyOn(controller, '_maxTextureSize').and.returnValue(4096);
-      spyOn(controller, 'extractTrackImage').and.resolveTo(null);
+      spyOn(controller, 'extractTrackImage').and.resolveTo(new Image());
       spyOn(console, 'warn');
       await serveImages();
     });
@@ -225,7 +225,7 @@ describe("LayoutController MOC registration", function () {
       };
       spyOn(controller, 'createComponentBrowser').and.stub();
       spyOn(controller, '_maxTextureSize').and.returnValue(4096);
-      spyOn(controller, 'extractTrackImage').and.resolveTo(null);
+      spyOn(controller, 'extractTrackImage').and.resolveTo(new Image());
       spyOn(console, 'warn');
       await serveImages();
       // Other specs may have loaded the real outline; each test sets its own state.
@@ -412,7 +412,7 @@ describe("LayoutController MOC registration", function () {
       spyOn(controller, 'createComponentBrowser').and.stub();
       spyOn(controller, '_backgroundLoadRemaining').and.stub();
       spyOn(controller, '_maxTextureSize').and.returnValue(6);
-      spyOn(controller, 'extractTrackImage').and.resolveTo(null);
+      spyOn(controller, 'extractTrackImage').and.resolveTo(new Image());
       const canvas = document.createElement('canvas');
       canvas.width = 12;
       canvas.height = 4;
@@ -449,7 +449,7 @@ describe("LayoutController MOC registration", function () {
       controller.trackData = { bundles: [{ assets }] };
       spyOn(controller, 'createComponentBrowser').and.stub();
       spyOn(controller, '_maxTextureSize').and.returnValue(6);
-      spyOn(controller, 'extractTrackImage').and.resolveTo(null);
+      spyOn(controller, 'extractTrackImage').and.resolveTo(new Image());
     });
 
     afterEach(function () {
@@ -531,7 +531,7 @@ describe("LayoutController MOC registration", function () {
       controller.trackData = { bundles: [{ assets }] };
       spyOn(controller, 'createComponentBrowser').and.stub();
       spyOn(controller, '_maxTextureSize').and.returnValue(4096);
-      spyOn(controller, 'extractTrackImage').and.resolveTo(null);
+      spyOn(controller, 'extractTrackImage').and.resolveTo(new Image());
       await serveImages(4, 2);
       spyOn(controller, '_textureFromUrl').and.callThrough();
       spyOn(controller, '_textureFromDataUrl').and.callThrough();
@@ -554,6 +554,30 @@ describe("LayoutController MOC registration", function () {
         return load.apply(controller, args);
       });
     };
+
+    it("gives a track an image while its real one is extracted", async function () {
+      // A browser rebuilt meanwhile appends every track's image.
+      let extracting;
+      const started = new Promise((resolve) => { extracting = resolve; });
+      controller.extractTrackImage.and.callFake(() => {
+        extracting();
+        return held;
+      });
+      const real = new Image();
+      real.src = textureData;
+
+      const loading = controller._loadLayoutMocs([
+        { alias: 'mocShared', src: 'https://img.example/s.png', name: 'Cloud' },
+      ]);
+      await started;
+      const placeholder = assets[0].image;
+      expect(placeholder).toBeInstanceOf(HTMLImageElement);
+      release(real);
+      await loading;
+
+      expect(assets[0].image).toBe(placeholder);
+      expect(placeholder.src).toBe(real.src);
+    });
 
     it("drops a cloud image that finishes after a local import took the alias", async function () {
       holdBack('_textureFromUrl');
