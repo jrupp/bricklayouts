@@ -3889,35 +3889,71 @@ export class LayoutController {
     this.hideFileMenu();
     LayoutController.selectComponent(null);
     document.getElementById('exportloading').classList.remove('hidden');
-    // This is just to make sure that the browser repaints before we move on
-    await this.app.renderer.extract.base64(this.app.stage);
     let preScale = this.workspace.scale.x;
     let prePos = this.workspace.position.clone();
-    this.workspace.scale.set(1.0);
-    this.workspace.position.set(0, 0);
-    this.drawGrid(true);
-    // Adjust scale so we don't exceed the GPU's maximum texture size
-    const maxTextureSize = this._maxTextureSize();
-    const stageWidth = this.app.stage.width;
-    const stageHeight = this.app.stage.height;
-    
-    let rescale = 1.0;
-    if (stageWidth > maxTextureSize || stageHeight > maxTextureSize) {
-      // Calculate scale to fit both dimensions within max texture size while maintaining aspect ratio
-      const scaleX = maxTextureSize / stageWidth;
-      const scaleY = maxTextureSize / stageHeight;
-      rescale = Math.min(scaleX, scaleY);
+    try {
+      // This is just to make sure that the browser repaints before we move on.
+      // One pixel is enough for that, and the whole stage can be too big to extract.
+      await this.app.renderer.extract.base64({
+        target: this.app.stage,
+        frame: new Rectangle(0, 0, 1, 1),
+      });
+      this.workspace.scale.set(1.0);
+      this.workspace.position.set(0, 0);
+      const maxTextureSize = this._maxTextureSize();
+      // Refuse a layout that would need to shrink below this scale to fit the GPU: a stud
+      // (16 px) would be under 1/64 px, so the image would show nothing. At 4096 px this
+      // still allows a layout 262,144 studs (about 2 km) across. Checked before
+      // drawGrid(true), whose work grows with the layout's size, on the layout's own
+      // bounds: the stage still holds the on-screen grid at this point. A NaN or
+      // Infinity size fails the <= test, so it is refused too.
+      const minScale = 1 / 1024;
+      const tooSpreadOut = (width, height) => {
+        if (Math.max(width, height) * minScale <= maxTextureSize) {
+          return false;
+        }
+        showSnackbar('This layout is too spread out to export as an image', 'error');
+        return true;
+      };
+      const layoutBounds = this.workspace.getLocalBounds();
+      if (tooSpreadOut(layoutBounds.width, layoutBounds.height)) {
+        return;
+      }
+      this.drawGrid(true);
+      // Adjust scale so we don't exceed the GPU's maximum texture size
+      const stageWidth = this.app.stage.width;
+      const stageHeight = this.app.stage.height;
+      // Checked again on what will be extracted: the export grid rounds the layout's
+      // bounds out to whole grid cells.
+      if (tooSpreadOut(stageWidth, stageHeight)) {
+        return;
+      }
+
+      let rescale = 1.0;
+      if (stageWidth > maxTextureSize || stageHeight > maxTextureSize) {
+        // Calculate scale to fit both dimensions within max texture size while
+        // maintaining aspect ratio
+        const scaleX = maxTextureSize / stageWidth;
+        const scaleY = maxTextureSize / stageHeight;
+        rescale = Math.min(scaleX, scaleY);
+      }
+      this.workspace.scale.set(rescale);
+      this.grid.scale.set(rescale);
+      this.subGrid.scale.set(rescale);
+      this.app.renderer.extract.download({
+        target: this.app.stage, filename: 'layout.png', resolution: 1,
+      });
+    } catch (error) {
+      console.error('Layout export failed', error);
+      showSnackbar('Could not export the layout image', 'error');
+    } finally {
+      document.getElementById('exportloading').classList.add('hidden');
+      this.workspace.scale.set(preScale);
+      this.grid.scale.set(1.0);
+      this.subGrid.scale.set(1.0);
+      this.workspace.position.set(prePos.x, prePos.y);
+      this.drawGrid();
     }
-    this.workspace.scale.set(rescale);
-    this.grid.scale.set(rescale);
-    this.subGrid.scale.set(rescale);
-    this.app.renderer.extract.download({target:this.app.stage, filename:"layout.png", resolution:1});
-    document.getElementById('exportloading').classList.add('hidden');
-    this.workspace.scale.set(preScale);
-    this.grid.scale.set(1.0);
-    this.subGrid.scale.set(1.0);
-    this.workspace.position.set(prePos.x, prePos.y);
-    this.drawGrid();
   }
 
   /**
