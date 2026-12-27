@@ -11301,6 +11301,182 @@ describe("LayoutController", function() {
             });
         });
 
+        describe("cloud layout loads and the cloud MOC list", function() {
+            const CLOUD_INFO = { cloudId: 'cloud-1' };
+            const TIMEOUT_MESSAGE = 'Your custom MOCs could not be loaded, so the layout was '
+                + 'not opened. Check your connection and try again.';
+            const snackbarText = () => document.querySelector('#cloudSnackbar span')?.textContent;
+            let cover;
+            let label;
+
+            /** The layout's first component, plus one naming a MOC nothing registered. */
+            const layoutWithCloudMoc = () => {
+                const data = structuredClone(layoutFileOne);
+                const known = data.layers[0].components[0];
+                data.layers = [{
+                    ...data.layers[0],
+                    components: [known, { ...known, type: 'cloudMoc1', connections: [] }],
+                }];
+                return data;
+            };
+
+            beforeEach(function () {
+                if (!window.ui) {
+                    window.ui = () => {};
+                }
+                spyOn(window, 'ui');
+                spyOn(layoutController, '_backgroundLoadRemaining').and.stub();
+                cover = document.createElement('section');
+                cover.className = 'hidden';
+                label = document.createElement('h6');
+                cover.appendChild(label);
+                geiSpy.withArgs('editorLoading').and.returnValue(cover);
+                geiSpy.withArgs('editorLoadingText').and.returnValue(label);
+                finishListing = null;
+                listing = null;
+            });
+
+            afterEach(async function () {
+                geiSpy.withArgs('editorLoading').and.returnValue(null);
+                geiSpy.withArgs('editorLoadingText').and.returnValue(null);
+                jasmine.clock().uninstall();
+                // Lets a listing a spec left running finish, so the next spec
+                // starts with no cloud MOC load in flight.
+                finishListing?.();
+                await listing;
+            });
+
+            let finishListing;
+            let listing;
+            /**
+             * Starts a cloud MOC listing that runs until the spec calls
+             * finishListing().
+             */
+            const startPendingListing = () => {
+                spyOn(layoutController, 'enableCloudMocs').and.resolveTo({
+                    listAndRegister: () => new Promise((resolve) => {
+                        finishListing = resolve;
+                    }),
+                });
+                listing = layoutController.loadCloudMocs();
+            };
+
+            it("drops the pieces of unregistered MOCs and says so once loading is done",
+                async function () {
+                    const data = layoutWithCloudMoc();
+
+                    await layoutController._importLayout(data, CLOUD_INFO);
+
+                    const types = layoutController.currentLayer.children
+                        .map((c) => c.baseData?.alias).filter(Boolean);
+                    expect(types).toEqual([data.layers[0].components[0].type]);
+                    expect(snackbarText()).toBe(
+                        '1 custom MOC(s) in this layout could not be found, '
+                        + 'so their pieces were left out.'
+                    );
+                });
+
+            it("does not wait when every alias already resolves", async function () {
+                startPendingListing();
+
+                await layoutController._importLayout(structuredClone(layoutFileOne), CLOUD_INFO);
+
+                expect(cover.classList.contains('hidden')).toBeTrue();
+                expect(snackbarText()).toBeUndefined();
+            });
+
+            it("waits for the cloud MOCs, behind the cover, then loads the layout",
+                async function () {
+                    startPendingListing();
+                    let registered = false;
+                    spyOn(layoutController, '_unresolvedAliases')
+                        .and.callFake(() => (registered ? [] : ['cloudMoc1']));
+                    const resetSpy = spyOn(layoutController, 'reset').and.callThrough();
+
+                    const importing = layoutController._importLayout(
+                        structuredClone(layoutFileOne), CLOUD_INFO
+                    );
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+
+                    expect(resetSpy).not.toHaveBeenCalled();
+                    expect(cover.classList.contains('hidden')).toBeFalse();
+                    expect(label.textContent).toBe('Loading your layout...');
+
+                    registered = true;
+                    finishListing();
+                    await importing;
+
+                    expect(resetSpy).toHaveBeenCalled();
+                    expect(cover.classList.contains('hidden')).toBeTrue();
+                    expect(layoutController.currentLayer.children.length).toBeGreaterThan(0);
+                    expect(snackbarText()).toBeUndefined();
+                });
+
+            it("does not load the layout when the wait times out", async function () {
+                jasmine.clock().install();
+                startPendingListing();
+                const resetSpy = spyOn(layoutController, 'reset').and.callThrough();
+                const before = layoutController.currentLayer.children.length;
+
+                const importing = layoutController._importLayout(
+                    layoutWithCloudMoc(), CLOUD_INFO
+                ).catch((error) => error);
+                for (let i = 0; i < 5; i += 1) {
+                    // eslint-disable-next-line no-await-in-loop
+                    await Promise.resolve();
+                }
+                expect(cover.classList.contains('hidden')).toBeFalse();
+                jasmine.clock().tick(3 * 60 * 1000 - 1);
+                for (let i = 0; i < 5; i += 1) {
+                    // eslint-disable-next-line no-await-in-loop
+                    await Promise.resolve();
+                }
+                expect(cover.classList.contains('hidden')).toBeFalse();
+                jasmine.clock().tick(1);
+                const error = await importing;
+
+                expect(error.code).toBe(LayoutController.CLOUD_MOCS_TIMEOUT);
+                expect(error.message).toBe(TIMEOUT_MESSAGE);
+                expect(cover.classList.contains('hidden')).toBeTrue();
+                expect(resetSpy).not.toHaveBeenCalled();
+                expect(layoutController.currentLayer.children.length).toBe(before);
+            });
+
+            describe("loadCloudMocs", function () {
+                it("holds a cloud layout back until the listing finishes", async function () {
+                    startPendingListing();
+                    const importing = layoutController._importLayout(
+                        layoutWithCloudMoc(), CLOUD_INFO
+                    );
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                    expect(cover.classList.contains('hidden')).toBeFalse();
+
+                    finishListing();
+                    await importing;
+
+                    expect(cover.classList.contains('hidden')).toBeTrue();
+                    expect(snackbarText()).toBe(
+                        '1 custom MOC(s) in this layout could not be found, '
+                        + 'so their pieces were left out.'
+                    );
+                });
+
+                it("counts a failed listing as finished", async function () {
+                    spyOn(layoutController, 'enableCloudMocs').and.resolveTo({
+                        listAndRegister: () => Promise.reject(new Error('offline')),
+                    });
+                    const loading = layoutController.loadCloudMocs();
+                    const importing = layoutController._importLayout(
+                        layoutWithCloudMoc(), CLOUD_INFO
+                    );
+
+                    await expectAsync(loading).toBeRejectedWithError('offline');
+                    await expectAsync(importing).toBeResolved();
+                    expect(cover.classList.contains('hidden')).toBeTrue();
+                });
+            });
+        });
+
         describe("_validateImportData manifest lookup", function() {
             it("should return true for a type that exists in the manifest", function() {
                 let data = {
@@ -11953,6 +12129,24 @@ describe("LayoutController", function() {
             expect(authSpy).not.toHaveBeenCalled();
             expect(openSpy).not.toHaveBeenCalled();
             expect(layoutController.editorMode).toBeTrue();
+        });
+    });
+
+    describe("refuseInEditorMode", function () {
+        it("shows the editor dialog and reports true while the editor is open", async function () {
+            layoutController.editorMode = true;
+            const dialogSpy = spyOn(layoutController, '_showEditorModeDialog').and.resolveTo();
+
+            expect(await layoutController.refuseInEditorMode('Exit first.')).toBeTrue();
+            expect(dialogSpy).toHaveBeenCalledWith('Exit first.');
+        });
+
+        it("does nothing and reports false when the editor is closed", async function () {
+            layoutController.editorMode = false;
+            const dialogSpy = spyOn(layoutController, '_showEditorModeDialog').and.resolveTo();
+
+            expect(await layoutController.refuseInEditorMode('Exit first.')).toBeFalse();
+            expect(dialogSpy).not.toHaveBeenCalled();
         });
     });
 

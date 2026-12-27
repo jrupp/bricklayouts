@@ -12,6 +12,7 @@
 
 import { LayoutController, CurrentFormatVersion } from '../controller/layoutController.js';
 import { showSnackbar } from './snackbar.js';
+import { stripMocComponents } from './layoutMocs.js';
 import {
   CHECKOUT_LAYOUT_KEY,
   EDITOR_LAYOUT_KEY,
@@ -210,7 +211,7 @@ export class LayoutPreservation {
     // only their textures would leave them naming a missing alias, which throws
     // on import. Group entries are left alone: cleanupGroupDeserialization
     // discards any that end up with no members.
-    const stripped = this._stripLocalMocComponents(layoutData, new Set(localAliases));
+    const stripped = stripMocComponents(layoutData, new Set(localAliases));
     result = this._trySetItem(wrap());
     if (result.status === 'ok') {
       showSnackbar(
@@ -253,27 +254,6 @@ export class LayoutPreservation {
     return Array.from(aliases).filter(
       (alias) => !assets.find((track) => track.alias === alias)?.mocId
     );
-  }
-
-  /**
-   * Removes every component built from one of the given MOC aliases.
-   * @param {Object} layoutData The serialized layout, modified in place
-   * @param {Set<string>} aliases
-   * @returns {number} How many distinct MOCs were actually dropped
-   * @private
-   */
-  _stripLocalMocComponents(layoutData, aliases) {
-    const dropped = new Set();
-    layoutData.layers.forEach((layer) => {
-      layer.components = (layer.components || []).filter((component) => {
-        if (!aliases.has(component.type)) {
-          return true;
-        }
-        dropped.add(component.type);
-        return false;
-      });
-    });
-    return dropped.size;
   }
 
   /**
@@ -357,18 +337,17 @@ export class LayoutPreservation {
    * Restores a previously preserved layout. Validates the timestamp and ignores
    * data older than maxAgeMs. Cloud references are reloaded from cloud storage
    * (only if the user is still authenticated with cloud access). The storage
-   * entry is always removed after a restore attempt with valid, fresh data.
+   * entry is removed after a restore attempt with valid, fresh data, except
+   * when the wait for the user's cloud MOCs times out: nothing was imported, so
+   * the entry stays for a reload to retry.
    *
    * A component naming a MOC that nothing has registered is dropped, with a
-   * message, rather than failing the whole import. When the caller can say when
-   * the user's cloud MOCs will have been registered, the restore waits for that
-   * first, but only if the layout actually names a MOC it cannot yet resolve.
-   * @param {Object} [options]
-   * @param {?Promise<void>} [options.cloudMocsReady] Settles once the signed-in
-   *   user's cloud MOCs are registered
+   * message, rather than failing the whole import. The restore first waits for
+   * the cloud MOCs to finish loading, but only if the layout actually names a
+   * MOC it cannot yet resolve.
    * @returns {Promise<boolean>} True if a layout was restored, false otherwise.
    */
-  async restore({ cloudMocsReady = null } = {}) {
+  async restore() {
     let raw;
     try {
       raw = this.storage.getItem(this.key);
@@ -398,7 +377,7 @@ export class LayoutPreservation {
     const layoutController = LayoutController.getInstance();
 
     if (payload.type === 'cloud') {
-      return this._restoreCloudLayout(layoutController, payload, cloudMocsReady);
+      return this._restoreCloudLayout(layoutController, payload);
     }
 
     if (!payload.layoutData) {
@@ -406,7 +385,7 @@ export class LayoutPreservation {
       return false;
     }
 
-    return this._importPreserved(layoutController, payload.layoutData, null, cloudMocsReady);
+    return this._importPreserved(layoutController, payload.layoutData, null);
   }
 
   /**
@@ -415,27 +394,21 @@ export class LayoutPreservation {
    * @param {LayoutController} layoutController
    * @param {SerializedLayout} layoutData
    * @param {?LayoutMetadata} cloudInfo
-   * @param {?Promise<void>} cloudMocsReady
    * @returns {Promise<boolean>} True if the layout was imported
    * @private
    */
-  async _importPreserved(layoutController, layoutData, cloudInfo, cloudMocsReady) {
+  async _importPreserved(layoutController, layoutData, cloudInfo) {
     this.droppedMocCount = 0;
+    let keep = false;
     try {
-      // Optional so that a stand-in controller without it still restores.
-      const unresolved = () => layoutController._unresolvedAliases?.(layoutData) ?? [];
-      let missing = unresolved();
-      if (missing.length > 0 && cloudMocsReady) {
-        // A failed listing only leaves those aliases unresolved, so the strip
-        // below handles them; it must not discard the whole layout.
-        await Promise.resolve(cloudMocsReady).catch((error) => {
-          console.warn('Cloud MOCs could not be loaded before the restore:', error);
-        });
-        missing = unresolved();
-      }
+      // Waits only when the layout names a MOC that is not registered yet. A
+      // failed listing only leaves those aliases unresolved, so the strip
+      // below handles them; it must not discard the whole layout.
+      await layoutController.awaitCloudMocsFor(layoutData);
+      const missing = layoutController._unresolvedAliases(layoutData);
       if (missing.length > 0) {
         // Most likely a MOC that only ever existed in the page that was left.
-        this.droppedMocCount = this._stripLocalMocComponents(layoutData, new Set(missing));
+        this.droppedMocCount = stripMocComponents(layoutData, new Set(missing));
         showSnackbar(`${this.droppedMocCount} custom MOC(s) could not be restored.`, 'error');
       }
       if (cloudInfo) {
@@ -445,6 +418,12 @@ export class LayoutPreservation {
       }
       return true;
     } catch (error) {
+      if (error.code === LayoutController.CLOUD_MOCS_TIMEOUT) {
+        // Nothing was imported, so the entry is still good: a reload retries it.
+        keep = true;
+        showSnackbar(error.message, 'error');
+        return false;
+      }
       console.error('Unable to restore the preserved layout:', error);
       // An import that threw part way through can leave some of the layout
       // behind; a clean workspace is easier to trust than a partial one.
@@ -452,19 +431,32 @@ export class LayoutPreservation {
       showSnackbar('Your previous layout could not be restored.', 'error');
       return false;
     } finally {
-      this.clear();
+      if (!keep) {
+        this.clear();
+      }
     }
+  }
+
+  /**
+   * Tells the user why the workspace is empty after a failed cloud reload.
+   * @private
+   */
+  static _reportCloudReloadFailed() {
+    showSnackbar(
+      'Could not reload your layout. It is still saved in the cloud; '
+        + 'open it from your cloud files.',
+      'error'
+    );
   }
 
   /**
    * Reloads a cloud layout referenced by its cloudId.
    * @param {LayoutController} layoutController
    * @param {{ cloudId: string }} payload
-   * @param {?Promise<void>} cloudMocsReady
    * @returns {Promise<boolean>}
    * @private
    */
-  async _restoreCloudLayout(layoutController, payload, cloudMocsReady) {
+  async _restoreCloudLayout(layoutController, payload) {
     if (!payload.cloudId) {
       this.clear();
       return false;
@@ -477,6 +469,7 @@ export class LayoutPreservation {
     if (!cloudStorage) {
       // User is no longer signed in with cloud access — cannot reload.
       this.clear();
+      LayoutPreservation._reportCloudReloadFailed();
       return false;
     }
 
@@ -486,11 +479,13 @@ export class LayoutPreservation {
     } catch (error) {
       console.warn('Unable to reload cloud layout on restore:', error.message);
       this.clear();
+      LayoutPreservation._reportCloudReloadFailed();
       return false;
     }
 
     if (!loaded || !loaded.layoutData) {
       this.clear();
+      LayoutPreservation._reportCloudReloadFailed();
       return false;
     }
 
@@ -501,7 +496,7 @@ export class LayoutPreservation {
       version: loaded.layoutData.version,
       isPublic: loaded.isPublic || false,
       shareCode: loaded.shareCode || null,
-    }, cloudMocsReady);
+    });
     if (imported && loaded.layoutName) {
       layoutController.setLayoutName(loaded.layoutName);
     }
@@ -526,13 +521,11 @@ export class LayoutPreservation {
  * takePendingPreservation(). Called during startup, before the loading overlay
  * comes off, so the user never sees an empty workspace that then fills in.
  * @param {import('./preservationKeys.js').PendingPreservation} pending
- * @param {Object} [options]
- * @param {?Promise<void>} [options.cloudMocsReady] See {@link LayoutPreservation#restore}
  * @returns {Promise<boolean>} True if a layout was restored
  */
-export async function restorePendingLayout({ storage, key, kind }, { cloudMocsReady = null } = {}) {
+export async function restorePendingLayout({ storage, key, kind }) {
   const preservation = new LayoutPreservation({ storage, key });
-  const restored = await preservation.restore({ cloudMocsReady });
+  const restored = await preservation.restore();
   // The checkout return flow reports on its own; a reload out of the editor
   // would otherwise leave the user wondering where the editor went. This
   // replaces the restore's own note about dropped MOCs, so it carries it.

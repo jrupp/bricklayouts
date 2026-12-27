@@ -336,6 +336,12 @@ class AccountMenuController {
   async handleLogout() {
     this.closeMenu();
     try {
+      // Signing out here would leave the layout set aside by the editor to be
+      // restored without the user's cloud MOCs.
+      const layoutController = LayoutController.getInstance();
+      if (await layoutController?.refuseInEditorMode('You must exit the Editor to sign out.')) {
+        return;
+      }
       if (this.authManager) {
         await this.authManager.signOut();
         this.authManager.clearCloudFeatures();

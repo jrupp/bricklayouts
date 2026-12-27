@@ -90,12 +90,14 @@ if (authManager.isAuthenticated && authManager.hasCloudAccess) {
 }
 
 // Custom MOCs are available to every signed-in user, subscription or not.
-// Startup is not blocked on it, but the promise is held: a preserved layout can
-// place cloud MOCs, and restoring it before their tracks are registered would
-// leave those components unable to resolve their alias. The restore below only
-// waits on it when the layout names a MOC that is not registered yet.
-const cloudMocsReady = authManager.isAuthenticated
-  ? layoutController.loadCloudMocs() : Promise.resolve();
+// Startup is not blocked on it, but LayoutController keeps track of it: a
+// preserved layout can place cloud MOCs, and restoring it before their tracks
+// are registered would leave those components unable to resolve their alias. The
+// restore below only waits on it when the layout names a MOC that is not
+// registered yet.
+if (authManager.isAuthenticated) {
+  layoutController.loadCloudMocs();
+}
 
 // Update cloud menu visibility based on authentication state
 await layoutController.updateCloudMenuVisibility();
@@ -118,7 +120,7 @@ if (!layoutController.readOnly) {
   if (pendingRestore) {
     try {
       const { restorePendingLayout } = await import('./utils/layoutPreservation.js');
-      await restorePendingLayout(pendingRestore, { cloudMocsReady });
+      await restorePendingLayout(pendingRestore);
     } catch (error) {
       console.error('Failed to restore the preserved layout:', error);
     }
@@ -134,8 +136,8 @@ const portalReturn = checkoutParams.get('portal_return');
 if (checkoutSessionId || checkoutCancelled === 'cancelled' || portalReturn === 'true') {
   // Dynamically import SubscriptionService only for checkout/portal return flows
   import('./cloud/subscriptionService.js').then(async ({ SubscriptionService }) => {
-    // Not waiting on cloudMocsReady: the preserved layout was restored above,
-    // so the restore these handlers attempt finds nothing left to do.
+    // The preserved layout was restored above, so the restore these handlers
+    // attempt finds nothing left to do.
     const subscriptionService = new SubscriptionService(authManager);
     try {
       if (checkoutSessionId) {

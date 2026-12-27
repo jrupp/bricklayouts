@@ -12,6 +12,7 @@ import { PolarVector } from '../model/polarVector.js';
 import { Pose } from '../model/pose.js';
 import { getOptionIndexByValue, isValidLayoutName, isMac } from '../utils/utils.js';
 import { validateSerializedMoc } from '../utils/mocValidation.js';
+import { stripMocComponents } from '../utils/layoutMocs.js';
 import { showSnackbar } from '../utils/snackbar.js';
 import { PublicLayoutLoader } from '../public-cloud/publicLayoutLoader.js';
 import { UndoManager } from './undoManager.js';
@@ -205,6 +206,16 @@ export class LayoutController {
   static _instance = null;
 
   /**
+   * How long a cloud layout load waits for the user's cloud MOCs to finish
+   * loading before giving up, in milliseconds.
+   * @type {Number}
+   */
+  static CLOUD_MOCS_WAIT_MS = 3 * 60 * 1000;
+
+  /** The `code` of the error thrown when that wait runs out. */
+  static CLOUD_MOCS_TIMEOUT = 'CLOUD_MOCS_TIMEOUT';
+
+  /**
    * @type {?Component | ComponentGroup}
    */
   static dragTarget = null;
@@ -364,6 +375,14 @@ export class LayoutController {
    * @type {?Promise<?CloudMocSync>}
    */
   _cloudMocsReady = null;
+
+  /**
+   * Settles, never rejecting, when the in-flight loadCloudMocs() has finished,
+   * whether the listing worked or not. Null when no load is in flight, which
+   * is also the state of a signed-out session.
+   * @type {?Promise<void>}
+   */
+  _cloudMocsLoading = null;
 
   /**
    * Cloud layout save and share policy, once the user is signed in and has cloud
@@ -3139,6 +3158,7 @@ export class LayoutController {
     const removed = this._cloudMocs?.removeCloudMocs() ?? 0;
     this._cloudMocs = null;
     this._cloudMocsReady = null;
+    this._cloudMocsLoading = null;
     this._cloudLayout = null;
     this._cloudLayoutReady = null;
     return removed;
@@ -3241,7 +3261,55 @@ export class LayoutController {
    * @returns {Promise<void>}
    */
   async loadCloudMocs() {
-    await (await this.enableCloudMocs())?.listAndRegister();
+    const load = (async () => (await this.enableCloudMocs())?.listAndRegister())();
+    // A failed listing is a finished one: layouts waiting on it strip the MOCs
+    // they cannot resolve instead of hanging.
+    const finished = load.then(() => {}, () => {});
+    this._cloudMocsLoading = finished;
+    finished.then(() => {
+      if (this._cloudMocsLoading === finished) {
+        this._cloudMocsLoading = null;
+      }
+    });
+    await load;
+  }
+
+  /**
+   * Holds a layout load back until the user's cloud MOCs are registered, but
+   * only when the layout names a MOC that is not registered yet and the cloud
+   * MOCs are still loading. Covers the page meanwhile.
+   * @param {SerializedLayout} data The layout about to be loaded
+   * @returns {Promise<void>} Resolves once the load may go ahead
+   * @throws {Error} With `code` CLOUD_MOCS_TIMEOUT when the MOCs are still not
+   *   loaded after CLOUD_MOCS_WAIT_MS; the layout must then not be loaded
+   */
+  async awaitCloudMocsFor(data) {
+    const loading = this._cloudMocsLoading;
+    if (!loading || this._unresolvedAliases(data).length === 0) {
+      return;
+    }
+    // exitEditorMode already has the cover up, and must keep it.
+    const cover = document.getElementById('editorLoading');
+    const hideLoading = cover?.classList.contains('hidden') === false
+      ? () => {}
+      : LayoutController.#showEditorLoading('Loading your layout...');
+    let timer;
+    try {
+      const timedOut = new Promise((resolve) => {
+        timer = setTimeout(() => resolve(true), LayoutController.CLOUD_MOCS_WAIT_MS);
+      });
+      if (await Promise.race([loading.then(() => false), timedOut])) {
+        const error = new Error(
+          'Your custom MOCs could not be loaded, so the layout was not opened. '
+          + 'Check your connection and try again.',
+        );
+        error.code = LayoutController.CLOUD_MOCS_TIMEOUT;
+        throw error;
+      }
+    } finally {
+      clearTimeout(timer);
+      hideLoading();
+    }
   }
 
   /**
@@ -3323,6 +3391,17 @@ export class LayoutController {
       }
       // 'blocked' and 'failed' have both already been explained to the user.
       if ((await cloudMocs.deleteRemote(baseData)) !== 'deleted') {
+        return;
+      }
+      // The user may have placed it while the request was in flight. Removing
+      // it now would drop those pieces from the saved layout, so it stays, as a
+      // MOC that only exists in this layout.
+      if (this._findComponentUsage(alias).length > 0) {
+        delete baseData.mocId;
+        showSnackbar(
+          `"${name}" was deleted from your account but kept in this layout as a local MOC.`,
+          'info',
+        );
         return;
       }
     }
@@ -3671,6 +3750,19 @@ export class LayoutController {
    */
   _showMocEditorModeDialog(action = 'delete') {
     return this._showEditorModeDialog(`You must exit the Editor to ${action} MOCs.`);
+  }
+
+  /**
+   * Refuses an action that cannot run while the editor is open.
+   * @param {String} text The explanation to show when the editor is open
+   * @returns {Promise<Boolean>} True when the editor is open and the user was told
+   */
+  async refuseInEditorMode(text) {
+    if (!this.editorMode) {
+      return false;
+    }
+    await this._showEditorModeDialog(text);
+    return true;
   }
 
   /**
@@ -4616,6 +4708,19 @@ export class LayoutController {
    * @param {LayoutMetadata} [cloudInfo] Optional cloud storage information for layouts from cloud
    */
   async _importLayout(data, cloudInfo = null) {
+    if (cloudInfo) {
+      // The user's cloud MOCs are registered once at startup, not per layout.
+      await this.awaitCloudMocsFor(data);
+      const missing = this._unresolvedAliases(data);
+      if (missing.length > 0) {
+        const dropped = stripMocComponents(data, new Set(missing));
+        showSnackbar(
+          `${dropped} custom MOC(s) in this layout could not be found, `
+          + 'so their pieces were left out.',
+          'error',
+        );
+      }
+    }
     if (Array.isArray(data.mocs) && data.mocs.length > 0) {
       await this._loadLayoutMocs(data.mocs);
     }

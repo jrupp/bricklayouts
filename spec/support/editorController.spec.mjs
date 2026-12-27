@@ -1647,6 +1647,78 @@ describe("EditorController", function () {
       expect(layoutController.exitEditorMode).toHaveBeenCalledTimes(1);
     });
 
+    it('starts only one crop when Confirm is activated twice', async () => {
+      await startCrop();
+      const confirm = document.getElementById('editorSizeDialogConfirm');
+
+      confirm.click();
+      document.getElementById('editorSizeWidth')
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+      // A second crop would start after the crop module's dynamic import resolves.
+      for (let i = 0; i < 20; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await settled();
+      }
+
+      expect(ImageCropController.prototype.show).toHaveBeenCalledTimes(1);
+      expect(confirm.disabled).toBeTrue();
+      finishCrop({ width: 64, height: 32, destroy: () => {} });
+      await settled();
+      expect(layoutController.exitEditorMode).not.toHaveBeenCalled();
+      expect(document.getElementById('componentEditor').classList.contains('hidden')).toBeFalse();
+    });
+
+    /** Asks for a 4x2 stud MOC from a square image, without confirming yet. */
+    function openSizeDialog() {
+      controller.show({ width: 32, height: 32, destroy: () => {} });
+      document.getElementById('editorSizeWidth').value = '4';
+      document.getElementById('editorSizeHeight').value = '2';
+    }
+
+    /** Waits past the crop module's dynamic import, after which a second crop would start. */
+    async function waitForCropImports() {
+      for (let i = 0; i < 20; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await settled();
+      }
+    }
+
+    /** Finishes the crop and checks the user ended up in the editor, not stranded. */
+    async function expectOneCropAndTheEditor() {
+      expect(ImageCropController.prototype.show).toHaveBeenCalledTimes(1);
+      finishCrop({ width: 64, height: 32, destroy: () => {} });
+      await settled();
+      expect(layoutController.exitEditorMode).not.toHaveBeenCalled();
+      expect(document.getElementById('componentEditor').classList.contains('hidden')).toBeFalse();
+    }
+
+    it('disables Confirm at once, so a quick second click does nothing', async () => {
+      openSizeDialog();
+      const confirm = document.getElementById('editorSizeDialogConfirm');
+
+      confirm.click();
+      // Before anything awaits: a second click can land straight after the first.
+      expect(confirm.disabled).toBeTrue();
+      confirm.click();
+      await waitForCropImports();
+
+      await expectOneCropAndTheEditor();
+    });
+
+    it('starts only one crop when Enter is pressed twice quickly', async () => {
+      openSizeDialog();
+      const width = document.getElementById('editorSizeWidth');
+      const pressEnter = () => width.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+      );
+
+      pressEnter();
+      pressEnter();
+      await waitForCropImports();
+
+      await expectOneCropAndTheEditor();
+    });
+
     it("cancels the crop when the editor is reset", async function () {
       await startCrop();
 

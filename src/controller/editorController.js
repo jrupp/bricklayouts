@@ -635,6 +635,7 @@ export class EditorController {
     const unitsSelect = dialog.querySelector('#editorSizeUnits');
     const widthError = dialog.querySelector('#editorSizeWidthError');
     const heightError = dialog.querySelector('#editorSizeHeightError');
+    const confirmButton = dialog.querySelector('#editorSizeDialogConfirm');
 
     const onConfirm = async () => {
       const width = widthInput.value;
@@ -663,7 +664,12 @@ export class EditorController {
       const pixelWidth = parseFloat(width) * multiplier;
       const pixelHeight = parseFloat(height) * multiplier;
 
+      if (success) {
+        // A double tap, or Enter then a click, must not start a second crop.
+        return;
+      }
       success = true;
+      confirmButton.disabled = true;
       closeDialog();
 
       if (this.texture && !aspectMatches(this.texture.width, this.texture.height, pixelWidth, pixelHeight)) {
@@ -709,7 +715,7 @@ export class EditorController {
       });
     });
 
-    dialog.querySelector('#editorSizeDialogConfirm').addEventListener('click', onConfirm);
+    confirmButton.addEventListener('click', onConfirm);
 
     ui('#editorSizeDialog');
   }

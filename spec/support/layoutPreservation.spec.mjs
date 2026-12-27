@@ -45,6 +45,7 @@ describe('Feature: layout-preservation', () => {
           importedCloudInfo = cloudInfo;
         }),
       _unresolvedAliases: jasmine.createSpy('_unresolvedAliases').and.returnValue([]),
+      awaitCloudMocsFor: jasmine.createSpy('awaitCloudMocsFor').and.resolveTo(),
       reset: jasmine.createSpy('reset'),
     };
 
@@ -654,6 +655,59 @@ describe('Feature: layout-preservation', () => {
     });
   });
 
+  describe('reloading a cloud layout that cannot be fetched', () => {
+    const MESSAGE = 'Could not reload your layout. It is still saved in the cloud; '
+      + 'open it from your cloud files.';
+    const snackbarText = () => document.querySelector('#cloudSnackbar span')?.textContent;
+    let cloudStorage;
+
+    beforeEach(() => {
+      if (!window.ui) {
+        window.ui = () => {};
+      }
+      spyOn(window, 'ui');
+      document.getElementById('cloudSnackbar')?.remove();
+      sessionStorage.setItem(TEST_KEY, JSON.stringify({
+        type: 'cloud', cloudId: 'cloud-123', timestamp: Date.now(),
+      }));
+      cloudStorage = { loadLayout: jasmine.createSpy('loadLayout').and.resolveTo(null) };
+      mockLayoutController._getAuthManager.and.resolveTo({
+        isAuthenticated: true,
+        getCloudFeatures: () => ({ cloudStorage }),
+      });
+    });
+
+    afterEach(() => {
+      document.getElementById('cloudSnackbar')?.remove();
+    });
+
+    it('tells the user when they are no longer signed in', async () => {
+      mockLayoutController._getAuthManager.and.resolveTo(null);
+
+      await expectAsync(newService().restore()).toBeResolvedTo(false);
+
+      expect(snackbarText()).toBe(MESSAGE);
+      expect(sessionStorage.getItem(TEST_KEY)).toBeNull();
+    });
+
+    it('tells the user when the layout cannot be loaded', async () => {
+      spyOn(console, 'warn');
+      cloudStorage.loadLayout.and.rejectWith(new Error('offline'));
+
+      await expectAsync(newService().restore()).toBeResolvedTo(false);
+
+      expect(snackbarText()).toBe(MESSAGE);
+      expect(sessionStorage.getItem(TEST_KEY)).toBeNull();
+    });
+
+    it('tells the user when the response has no layout', async () => {
+      await expectAsync(newService().restore()).toBeResolvedTo(false);
+
+      expect(snackbarText()).toBe(MESSAGE);
+      expect(sessionStorage.getItem(TEST_KEY)).toBeNull();
+    });
+  });
+
   describe('restoring a layout that cannot be imported as it stands', () => {
     const layoutWith = (...types) => ({
       version: 2,
@@ -694,40 +748,32 @@ describe('Feature: layout-preservation', () => {
       expect(sessionStorage.getItem(TEST_KEY)).toBeNull();
     });
 
-    it('does not wait for cloud MOCs when every alias already resolves', async () => {
-      preserve(layoutWith('railStraight9V'));
-      // Never settles: waiting on it would hang the restore.
-      const cloudMocsReady = new Promise(() => {});
-
-      await expectAsync(newService().restore({ cloudMocsReady })).toBeResolvedTo(true);
-
-      expect(importedData.layers[0].components.length).toBe(1);
-    });
-
-    it('waits for cloud MOCs when the layout names one not yet registered', async () => {
+    it('waits for the cloud MOCs before deciding which components to drop', async () => {
       preserve(layoutWith('railStraight9V', 'mocCloud1'));
       let registered = false;
+      mockLayoutController.awaitCloudMocsFor.and.callFake(async () => { registered = true; });
       mockLayoutController._unresolvedAliases.and.callFake(() => (registered ? [] : ['mocCloud1']));
-      const cloudMocsReady = Promise.resolve().then(() => { registered = true; });
 
-      await expectAsync(newService().restore({ cloudMocsReady })).toBeResolvedTo(true);
+      await expectAsync(newService().restore()).toBeResolvedTo(true);
 
       expect(importedData.layers[0].components.map((c) => c.type))
         .toEqual(['railStraight9V', 'mocCloud1']);
       expect(snackbarText()).toBeUndefined();
     });
 
-    it('drops only the unresolved MOCs when loading the cloud MOCs fails', async () => {
-      spyOn(console, 'warn');
+    it('keeps the entry, imports nothing and says why when the wait times out', async () => {
       preserve(layoutWith('railStraight9V', 'mocCloud1'));
-      mockLayoutController._unresolvedAliases.and.returnValue(['mocCloud1']);
-      const cloudMocsReady = Promise.reject(new Error('listing failed'));
+      const timeout = Object.assign(new Error('MOCs did not load.'), {
+        code: LayoutController.CLOUD_MOCS_TIMEOUT,
+      });
+      mockLayoutController.awaitCloudMocsFor.and.rejectWith(timeout);
 
-      await expectAsync(newService().restore({ cloudMocsReady })).toBeResolvedTo(true);
+      await expectAsync(newService().restore()).toBeResolvedTo(false);
 
-      expect(importedData.layers[0].components.map((c) => c.type)).toEqual(['railStraight9V']);
+      expect(mockLayoutController._importLayout).not.toHaveBeenCalled();
       expect(mockLayoutController.reset).not.toHaveBeenCalled();
-      expect(sessionStorage.getItem(TEST_KEY)).toBeNull();
+      expect(snackbarText()).toBe('MOCs did not load.');
+      expect(sessionStorage.getItem(TEST_KEY)).not.toBeNull();
     });
 
     it('tells the user why their layout came back after a reload out of the editor', async () => {
@@ -764,8 +810,7 @@ describe('Feature: layout-preservation', () => {
       preserve(layoutWith('railStraight9V', 'localGone', 'localGone'));
       mockLayoutController._unresolvedAliases.and.returnValue(['localGone']);
 
-      await expectAsync(newService().restore({ cloudMocsReady: Promise.resolve() }))
-        .toBeResolvedTo(true);
+      await expectAsync(newService().restore()).toBeResolvedTo(true);
 
       expect(importedData.layers[0].components.map((c) => c.type)).toEqual(['railStraight9V']);
       expect(snackbarText()).toBe('1 custom MOC(s) could not be restored.');

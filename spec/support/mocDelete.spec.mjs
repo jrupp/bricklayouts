@@ -79,6 +79,7 @@ describe("LayoutController MOC deletion", function () {
 
   afterEach(function () {
     DIALOG_IDS.forEach((id) => document.getElementById(id)?.remove());
+    document.getElementById('cloudSnackbar')?.remove();
     Assets.cache.remove('myMoc');
   });
 
@@ -185,6 +186,33 @@ describe("LayoutController MOC deletion", function () {
 
       expect(cloudMocs.deleteRemote).toHaveBeenCalledWith(track);
       expect(controller.trackData.bundles[0].assets).not.toContain(track);
+    });
+
+    it('keeps a MOC placed during the cloud delete, as a local MOC', async () => {
+      track.mocId = 'uuid-1';
+      Assets.cache.set('myMoc', { width: 64, height: 64 });
+      stubDialogs();
+      let finishDelete;
+      cloudMocs.deleteRemote.and.returnValue(
+        new Promise((resolve) => { finishDelete = resolve; }),
+      );
+
+      const deleting = controller.deleteMoc('myMoc');
+      for (let i = 0; i < 100 && !cloudMocs.deleteRemote.calls.any(); i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await new Promise((resolve) => { setTimeout(resolve, 0); });
+      }
+      expect(cloudMocs.deleteRemote).toHaveBeenCalled();
+      controller.layers = [{ children: [makeComponent(track)] }];
+      finishDelete('deleted');
+      await deleting;
+
+      expect(controller.trackData.bundles[0].assets).toContain(track);
+      expect(track.mocId).toBeUndefined();
+      expect(Assets.cache.has('myMoc')).toBeTrue();
+      expect(document.querySelector('#cloudSnackbar span')?.textContent).toBe(
+        '"My MOC" was deleted from your account but kept in this layout as a local MOC.',
+      );
     });
 
     it("keeps the MOC when the cloud refuses because a layout still uses it", async function () {
