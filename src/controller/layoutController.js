@@ -74,6 +74,10 @@ export { DataTypes };
  * @property {Number} [height] The height of the component, in pixels. Only used for shapes and baseplates.
  * @property {Number} [onbp] The default baseplate color to render this structure on. The presence of this property indicates the structure is designed to be placed on a baseplate (i.e., has bottom studs).
  * @property {Number} [mine] Whether this track is user-created and should be shown in the "My MOCs" category (1 for true, 0 or undefined for false).
+ * @property {Number} [textureRatio] For a MOC whose image was shrunk to fit the GPU, the
+ *   texture's size over the image's. Never saved.
+ * @property {String} [sourceTextureData] For such a MOC loaded from embedded texture data,
+ *   that full-size data. Never saved.
  */
 let TrackData;
 export { TrackData };
@@ -2979,7 +2983,11 @@ export class LayoutController {
       /** @type {SerializedMoc} */
       const serialized = this._serializeMocTrack(track);
       try {
-        serialized.textureData = await this.app.renderer.extract.base64({ target: texture, format: 'png' });
+        // A texture shrunk to fit the GPU is not what the MOC's scale is for, so
+        // the full-size image it came from is saved instead.
+        serialized.textureData = track.textureRatio
+          ? await this._fullSizeTextureData(track)
+          : await this.app.renderer.extract.base64({ target: texture, format: 'png' });
       } catch (error) {
         console.error(`Failed to extract texture for custom MOC "${alias}":`, error);
         continue;
@@ -3035,9 +3043,8 @@ export class LayoutController {
         // Only server-supplied MOCs reach this branch (cloud/public layouts and
         // listMocs); the URL is fetched as-is, so _validateImportData keeps `src`
         // out of untrusted local layout files. It is loaded now rather than left
-        // to Assets.load, which would upload it at full size: the shrink to fit
-        // the GPU changes the MOC's scale, which must be set before any
-        // component is built from it.
+        // to Assets.load, which would upload it at full size: how much it shrank
+        // to fit the GPU must be known before any component is built from it.
         try {
           ({ texture, ratio: textureRatio } = await this._textureFromUrl(moc.src));
         } catch (error) {
@@ -3067,10 +3074,14 @@ export class LayoutController {
           newAsset[key] = moc[key];
         }
       });
-      // A texture shrunk to fit the GPU is drawn larger to keep its size. An
-      // omitted scale is drawn at 1 by Component.
-      if (textureRatio !== 1 && (newAsset.scale === void 0 || typeof newAsset.scale === 'number')) {
-        newAsset.scale = (newAsset.scale ?? 1) / textureRatio;
+      // A texture shrunk to fit the GPU is drawn larger by Component to keep its
+      // size. `scale` stays the one saved with the full-size image, and so does
+      // the image itself, which _serializeMocs saves instead of the texture.
+      if (textureRatio !== 1) {
+        newAsset.textureRatio = textureRatio;
+        if (moc.textureData !== void 0 && moc.textureData !== null) {
+          newAsset.sourceTextureData = moc.textureData;
+        }
       }
       // Only MOCs coming from the cloud carry an id; it is deliberately absent
       // from MOC_TRACK_KEYS so downloaded layouts stay portable between accounts.
@@ -3951,6 +3962,37 @@ export class LayoutController {
     const { bitmap, ratio } = await this._fitBitmapToGpu(decoded);
     // skipCache, as in _textureFromDataUrl.
     return { texture: Texture.from(bitmap, true), ratio };
+  }
+
+  /**
+   * The full-size image of a MOC whose texture was shrunk to fit the GPU, as a
+   * data URL: the embedded data it was loaded from, or its `src` fetched again.
+   * shortcut: keeps a shrunk embedded MOC's data URL in memory for the session;
+   * drop it if memory on small devices becomes a problem.
+   * @param {TrackData} track
+   * @returns {Promise<String>}
+   * @throws {Error} If the image cannot be fetched or is not a supported type
+   * @private
+   */
+  async _fullSizeTextureData(track) {
+    if (track.sourceTextureData) {
+      return track.sourceTextureData;
+    }
+    const response = await fetch(track.src);
+    if (!response.ok) {
+      throw new Error(`Failed to fetch image: ${response.status}`);
+    }
+    const blob = await response.blob();
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+    if (!MOC_TEXTURE_DATA_URL.test(dataUrl)) {
+      throw new Error('Unsupported image type');
+    }
+    return dataUrl;
   }
 
   /**

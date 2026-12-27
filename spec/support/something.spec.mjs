@@ -11513,6 +11513,26 @@ describe("LayoutController", function() {
                     .find((c) => c.baseData?.alias === alias);
                 // 12 pixels at scale 2, as on a GPU that fits the whole image.
                 expect(component.sprite.width).toBeCloseTo(24, 5);
+                expect(component.baseData.scale).toBe(2);
+                uncache(alias);
+            });
+
+            it("tiles a shrunk tileable MOC at its full image's size", async function() {
+                const alias = 'serverTileTooBig';
+                spyOn(layoutController, '_maxTextureSize').and.returnValue(6);
+                await serveServerImage(12, 4);
+                const data = layoutWithMoc({
+                    alias, name: 'Tile', type: 'tileable', src: 'https://cdn.invalid/moc.png',
+                });
+                data.layers[0].components[0].width = 48;
+                data.layers[0].components[0].height = 16;
+
+                await layoutController._importLayout(data);
+
+                const component = layoutController.currentLayer.children
+                    .find((c) => c.baseData?.alias === alias);
+                expect(component.sprite.tileScale.x).toBe(2);
+                expect(component.sprite.scale.x).toBe(1);
                 uncache(alias);
             });
 

@@ -4,6 +4,7 @@
 
 import { LayoutController } from "../../src/controller/layoutController.js";
 import { Assets } from "../../src/pixi.mjs";
+import { Component } from "../../src/model/component.js";
 
 /**
  * _loadLayoutMocs is the shared registration primitive: the same code path takes
@@ -405,7 +406,7 @@ describe("LayoutController MOC registration", function () {
   });
 
   describe("_loadLayoutMocs with an image too large for the GPU", function () {
-    it("scales the MOC up by as much as its image shrank, so it keeps its size", async function () {
+    it("keeps the MOC's scale and records how much its image shrank", async function () {
       const controller = Object.create(LayoutController.prototype);
       const assets = [];
       controller.trackData = { bundles: [{ assets }] };
@@ -421,7 +422,14 @@ describe("LayoutController MOC registration", function () {
         alias: 'bigMoc', name: 'Big', scale: 2, textureData: canvas.toDataURL('image/png'),
       }]);
 
-      expect(assets.find((t) => t.alias === 'bigMoc').scale).toBe(4);
+      const track = assets.find((t) => t.alias === 'bigMoc');
+      expect(track.scale).toBe(2);
+      expect(track.textureRatio).toBe(0.5);
+      controller.app = { renderer: { extract: { base64: jasmine.createSpy('base64') } } };
+      const [saved] = await controller._serializeMocs(['bigMoc']);
+      expect(saved.scale).toBe(2);
+      expect(saved.textureData).toBe(canvas.toDataURL('image/png'));
+      expect(controller.app.renderer.extract.base64).not.toHaveBeenCalled();
       Assets.cache.get('bigMoc')?.destroy(true);
       Assets.cache.remove('bigMoc');
     });
@@ -456,25 +464,27 @@ describe("LayoutController MOC registration", function () {
       uncache(assets);
     });
 
-    it("shrinks a wide image to the limit and scales the MOC up to match", async function () {
+    it("shrinks a wide image to the limit and keeps the MOC's scale", async function () {
       const { track, texture } = await loadCloudMoc(12, 4);
 
       expect([texture.width, texture.height]).toEqual([6, 2]);
-      expect(track.scale).toBe(4);
+      expect(track.scale).toBe(2);
+      expect(track.textureRatio).toBe(0.5);
     });
 
-    it("shrinks a tall image to the limit and scales the MOC up to match", async function () {
+    it("shrinks a tall image to the limit and keeps the MOC's scale", async function () {
       const { track, texture } = await loadCloudMoc(4, 12);
 
       expect([texture.width, texture.height]).toEqual([2, 6]);
-      expect(track.scale).toBe(4);
+      expect(track.scale).toBe(2);
+      expect(track.textureRatio).toBe(0.5);
     });
 
-    it("scales a thin image's MOC by how much its long side shrank", async function () {
+    it("records a thin image's shrink from its long side", async function () {
       const { track, texture } = await loadCloudMoc(1, 12);
 
       expect([texture.width, texture.height]).toEqual([1, 6]);
-      expect(track.scale).toBe(4);
+      expect(track.textureRatio).toBe(0.5);
     });
 
     it("caches the texture under the MOC's alias only", async function () {
@@ -488,6 +498,7 @@ describe("LayoutController MOC registration", function () {
 
       expect([texture.width, texture.height]).toEqual([6, 3]);
       expect(track.scale).toBe(2);
+      expect(track.textureRatio).toBeUndefined();
     });
 
     it("leaves a smaller image and its scale alone", async function () {
@@ -495,16 +506,42 @@ describe("LayoutController MOC registration", function () {
 
       expect([texture.width, texture.height]).toEqual([4, 2]);
       expect(track.scale).toBe(2);
+      expect(track.textureRatio).toBeUndefined();
     });
 
-    it("scales up a shrunk MOC that has no scale, which draws at 1", async function () {
+    it("does not give a shrunk MOC with no scale one", async function () {
       await serveImages(12, 4);
 
       await controller._loadLayoutMocs([
         { alias: 'mocCloudImage', src: 'https://img.example/big.png', name: 'Cloud' },
       ]);
 
-      expect(assets[0].scale).toBe(2);
+      expect(assets[0].scale).toBeUndefined();
+      expect(Component.spriteScale(assets[0])).toBe(2);
+    });
+
+    it("still saves a shrunk MOC's original scale and full-size image", async function () {
+      await serveImages(12, 4);
+      await controller._loadLayoutMocs([
+        { alias: 'mocCloudImage', src: 'https://img.example/big.png', name: 'Cloud', scale: 2 },
+      ]);
+      controller.app = { renderer: { extract: { base64: jasmine.createSpy('base64') } } };
+
+      expect(controller._serializeMocTrack(assets[0], ['name', 'scale']))
+        .toEqual({ name: 'Cloud', scale: 2 });
+      const [saved] = await controller._serializeMocs(['mocCloudImage']);
+
+      expect(saved.scale).toBe(2);
+      expect(saved.textureRatio).toBeUndefined();
+      expect(controller.app.renderer.extract.base64).not.toHaveBeenCalled();
+      const image = await createImageBitmap(await (await fetch(saved.textureData)).blob());
+      expect([image.width, image.height]).toEqual([12, 4]);
+    });
+
+    it("draws a shrunk MOC at the size of its full image", async function () {
+      const { track } = await loadCloudMoc(12, 4);
+
+      expect(Component.spriteScale(track)).toBe(4);
     });
 
     it("leaves a MOC with no scale alone when its image fits", async function () {
