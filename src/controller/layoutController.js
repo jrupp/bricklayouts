@@ -2984,8 +2984,8 @@ export class LayoutController {
 
   /**
    * Register custom MOCs embedded in a layout file so their components can be
-   * deserialized. Aliases that already exist in the base data are left
-   * untouched.
+   * deserialized. Aliases that already exist in the base data, or that belong
+   * to an internal asset, are left untouched.
    * @param {Array<SerializedMoc>} mocs
    * @returns {Promise<void>}
    * @private
@@ -2997,6 +2997,16 @@ export class LayoutController {
     const needToLoad = new Array();
     for (const moc of mocs) {
       if (!moc?.alias || typeof moc.alias !== 'string' || assets.some((t) => t.alias === moc.alias)) {
+        continue;
+      }
+      // Any other alias the app already uses belongs to an internal asset, and
+      // registering the MOC would overwrite it: one in another manifest bundle
+      // (photoOutlineSvg, which is loaded lazily so may not be cached yet), or a
+      // cached texture under a derived key. Assets.resolver is not consulted, as
+      // a deleted MOC leaves its resolver entry behind (see _removeMocLocally).
+      if (this.trackData.bundles.some((bundle) => bundle.assets.some((t) => t.alias === moc.alias))
+        || Assets.cache.has(moc.alias)) {
+        console.warn(`Custom MOC "${moc.alias}" uses a name the app reserves; it will be omitted`);
         continue;
       }
       /** @type {TrackData} */

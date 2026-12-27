@@ -156,6 +156,118 @@ describe("LayoutController MOC registration", function () {
     });
   });
 
+  describe("_loadLayoutMocs with an alias the app already uses", function () {
+    let controller;
+    let assets;
+    let savedOutline;
+    let textureData;
+
+    beforeEach(function () {
+      controller = Object.create(LayoutController.prototype);
+      assets = [];
+      controller.trackData = {
+        bundles: [
+          { assets },
+          { assets: [{ alias: 'photoOutlineSvg', src: 'photo-outline.svg' }] },
+        ],
+      };
+      spyOn(controller, 'createComponentBrowser').and.stub();
+      spyOn(controller, '_backgroundLoadRemaining').and.stub();
+      spyOn(controller, '_maxTextureSize').and.returnValue(4096);
+      spyOn(controller, 'extractTrackImage').and.resolveTo(null);
+      spyOn(console, 'warn');
+      // Other specs may have loaded the real outline; each test sets its own state.
+      savedOutline = null;
+      if (Assets.cache.has('photoOutlineSvg')) {
+        savedOutline = Assets.cache.get('photoOutlineSvg');
+        Assets.cache.remove('photoOutlineSvg');
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = 4;
+      canvas.height = 4;
+      textureData = canvas.toDataURL('image/png');
+    });
+
+    afterEach(function () {
+      if (Assets.cache.has('mocDeleted')) {
+        Assets.cache.get('mocDeleted').destroy(true);
+      }
+      ['photoOutlineSvg', 'baseplate-32x32-ff0000', 'mocDeleted'].forEach((alias) => {
+        if (Assets.cache.has(alias)) {
+          Assets.cache.remove(alias);
+        }
+      });
+      if (savedOutline) {
+        Assets.cache.set('photoOutlineSvg', savedOutline);
+      }
+    });
+
+    it("leaves a loaded internal asset in place and registers nothing", async function () {
+      const original = { standIn: true };
+      Assets.cache.set('photoOutlineSvg', original);
+
+      await controller._loadLayoutMocs([
+        { alias: 'photoOutlineSvg', textureData, name: 'Evil' },
+      ]);
+
+      expect(Assets.cache.get('photoOutlineSvg')).toBe(original);
+      expect(assets.length).toBe(0);
+      expect(console.warn).toHaveBeenCalled();
+    });
+
+    it("refuses a manifest alias that has not been loaded yet", async function () {
+      // photoOutlineSvg is loaded lazily, so a cache check alone would let the
+      // MOC in and the real outline would then never load.
+      await controller._loadLayoutMocs([
+        { alias: 'photoOutlineSvg', textureData, name: 'Evil' },
+      ]);
+
+      expect(Assets.cache.has('photoOutlineSvg')).toBeFalse();
+      expect(assets.length).toBe(0);
+    });
+
+    it("does not register a server MOC over an internal asset", async function () {
+      const original = { standIn: true };
+      Assets.cache.set('photoOutlineSvg', original);
+      spyOn(Assets, 'add').and.callThrough();
+
+      await controller._loadLayoutMocs([
+        { alias: 'photoOutlineSvg', src: 'https://img.example/evil.png', name: 'Evil' },
+      ]);
+
+      expect(Assets.add).not.toHaveBeenCalled();
+      expect(Assets.cache.get('photoOutlineSvg')).toBe(original);
+      expect(assets.length).toBe(0);
+    });
+
+    it("leaves a texture cached under a derived key in place", async function () {
+      const original = { standIn: true };
+      Assets.cache.set('baseplate-32x32-ff0000', original);
+
+      await controller._loadLayoutMocs([
+        { alias: 'baseplate-32x32-ff0000', textureData, name: 'Evil' },
+      ]);
+
+      expect(Assets.cache.get('baseplate-32x32-ff0000')).toBe(original);
+      expect(assets.length).toBe(0);
+    });
+
+    it("registers a MOC again after it was deleted", async function () {
+      await controller._loadLayoutMocs([
+        { alias: 'mocDeleted', src: 'https://img.example/deleted.png', name: 'Deleted' },
+      ]);
+      controller._removeMocLocally('mocDeleted');
+
+      await controller._loadLayoutMocs([
+        { alias: 'mocDeleted', textureData, name: 'Deleted' },
+      ]);
+
+      expect(assets.map((t) => t.alias)).toEqual(['mocDeleted']);
+      expect(Assets.cache.has('mocDeleted')).toBeTrue();
+      expect(console.warn).not.toHaveBeenCalled();
+    });
+  });
+
   describe("_textureFromDataUrl", function () {
     let controller;
 
