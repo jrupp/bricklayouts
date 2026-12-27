@@ -3001,6 +3001,9 @@ export class LayoutController {
     /** @type {Array<TrackData>} */
     const assets = this.trackData.bundles[0].assets;
     let added = false;
+    // The signed-in account's MOC module, which a logout or a new sign-in
+    // replaces (see disableCloudFeatures).
+    const account = this._cloudMocs;
     for (const moc of mocs) {
       if (!moc?.alias || typeof moc.alias !== 'string' || assets.some((t) => t.alias === moc.alias)) {
         continue;
@@ -3048,7 +3051,11 @@ export class LayoutController {
       }
       // Another registration (a cloud listing and a layout import can overlap)
       // may have taken the alias while this image loaded; the first one keeps it.
-      if (assets.some((t) => t.alias === moc.alias) || Assets.cache.has(moc.alias)) {
+      // A MOC with a cloud id belongs to the account that listed it, and that
+      // account may have signed out while its image loaded; logging out has
+      // already cleared its MOCs, so this one must not appear after it.
+      if (assets.some((t) => t.alias === moc.alias) || Assets.cache.has(moc.alias)
+        || (typeof moc.mocId === 'string' && this._cloudMocs !== account)) {
         texture.destroy(true);
         continue;
       }

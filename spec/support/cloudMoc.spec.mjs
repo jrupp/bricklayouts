@@ -579,6 +579,34 @@ describe("LayoutController MOC registration", function () {
       expect(placeholder.src).toBe(real.src);
     });
 
+    it("drops an account's MOCs whose images finish after it signed out", async function () {
+      controller._cloudMocs = { account: 'signed in' };
+      holdBack('_textureFromUrl');
+
+      const listing = controller._loadLayoutMocs([
+        { alias: 'mocAccount', mocId: 'id-1', src: 'https://img.example/a.png', name: 'Mine' },
+        { alias: 'mocShared', src: 'https://img.example/s.png', name: 'Public' },
+      ]);
+      controller._cloudMocs = null;
+      release();
+      await listing;
+
+      expect(assets.map((t) => t.alias)).toEqual(['mocShared']);
+      expect(Assets.cache.has('mocAccount')).toBeFalse();
+      const { texture } = await controller._textureFromUrl.calls.first().returnValue;
+      expect(texture.destroyed).toBeTrue();
+    });
+
+    it("keeps an account's MOCs while it stays signed in", async function () {
+      controller._cloudMocs = { account: 'signed in' };
+
+      await controller._loadLayoutMocs([
+        { alias: 'mocAccount', mocId: 'id-1', src: 'https://img.example/a.png', name: 'Mine' },
+      ]);
+
+      expect(assets.map((t) => t.mocId)).toEqual(['id-1']);
+    });
+
     it("drops a cloud image that finishes after a local import took the alias", async function () {
       holdBack('_textureFromUrl');
 
