@@ -212,6 +212,13 @@ export class LayoutController {
    */
   static CLOUD_MOCS_WAIT_MS = 3 * 60 * 1000;
 
+  /**
+   * How often a layout waiting on the cloud MOCs checks whether its own have
+   * registered.
+   * @type {Number}
+   */
+  static CLOUD_MOCS_POLL_MS = 250;
+
   /** The `code` of the error thrown when that wait runs out. */
   static CLOUD_MOCS_TIMEOUT = 'CLOUD_MOCS_TIMEOUT';
 
@@ -3011,7 +3018,7 @@ export class LayoutController {
       }
       /** @type {TrackData} */
       const newAsset = { src: '' };
-      // The texture's width over the source image's, when it had to shrink.
+      // The texture's size over the source image's, when it had to shrink.
       let textureRatio = 1;
       let texture;
       if (moc.textureData !== void 0 && moc.textureData !== null) {
@@ -3292,9 +3299,10 @@ export class LayoutController {
   }
 
   /**
-   * Holds a layout load back until the user's cloud MOCs are registered, but
-   * only when the layout names a MOC that is not registered yet and the cloud
-   * MOCs are still loading. Covers the page meanwhile.
+   * Holds a layout load back until the MOCs it names are registered or the
+   * user's cloud MOCs have finished loading, but only when the layout names a
+   * MOC that is not registered yet and the cloud MOCs are still loading.
+   * Covers the page meanwhile.
    * @param {SerializedLayout} data The layout about to be loaded
    * @returns {Promise<void>} Resolves once the load may go ahead
    * @throws {Error} With `code` CLOUD_MOCS_TIMEOUT when the MOCs are still not
@@ -3311,11 +3319,23 @@ export class LayoutController {
       ? () => {}
       : LayoutController.#showEditorLoading('Loading your layout...');
     let timer;
+    let poll;
     try {
       const timedOut = new Promise((resolve) => {
         timer = setTimeout(() => resolve(true), LayoutController.CLOUD_MOCS_WAIT_MS);
       });
-      if (await Promise.race([loading.then(() => false), timedOut])) {
+      // The listing registers MOCs one by one as their images arrive, so the
+      // layout goes ahead once its own are in, not after the whole account's.
+      // shortcut: polls rather than listening for registrations; fine for one
+      // wait at a time, which is all a layout load makes.
+      const registered = new Promise((resolve) => {
+        poll = setInterval(() => {
+          if (this._unresolvedAliases(data).length === 0) {
+            resolve(false);
+          }
+        }, LayoutController.CLOUD_MOCS_POLL_MS);
+      });
+      if (await Promise.race([loading.then(() => false), registered, timedOut])) {
         const error = new Error(
           'Your custom MOCs could not be loaded, so the layout was not opened. '
           + 'Check your connection and try again.',
@@ -3325,6 +3345,7 @@ export class LayoutController {
       }
     } finally {
       clearTimeout(timer);
+      clearInterval(poll);
       hideLoading();
     }
   }
@@ -3830,7 +3851,7 @@ export class LayoutController {
    * 8064x6048 phone photo.
    * @param {ImageBitmap} bitmap Closed when a smaller copy replaces it
    * @returns {Promise<{bitmap: ImageBitmap, ratio: Number}>} The image to use,
-   *   and its width over the original's: 1 when it already fits
+   *   and its longer side over the original's: 1 when it already fits
    * @private
    */
   async _fitBitmapToGpu(bitmap) {
@@ -3845,7 +3866,9 @@ export class LayoutController {
     const ctx = canvas.getContext('2d');
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    const ratio = canvas.width / bitmap.width;
+    // From the longer side: the shorter one is rounded, down to 1 pixel for a
+    // thin image, so its ratio can be far off.
+    const ratio = Math.max(canvas.width, canvas.height) / Math.max(bitmap.width, bitmap.height);
     // An ImageBitmap rather than the canvas: PixiJS cannot extract a
     // canvas-backed texture, which saving the MOC does.
     const scaled = await createImageBitmap(canvas);
@@ -3858,8 +3881,8 @@ export class LayoutController {
    * GPU if need be.
    * @param {String} dataUrl
    * @returns {Promise<{texture: Texture, ratio: Number}>} The texture, and its
-   *   width over the embedded image's, by which the MOC's scale is divided to
-   *   keep its size on the layout
+   *   longer side over the embedded image's, by which the MOC's scale is
+   *   divided to keep its size on the layout
    * @throws {Error} If the data URL is malformed or the image cannot be decoded
    * @private
    */
@@ -3892,7 +3915,9 @@ export class LayoutController {
       throw new Error('Texture is too large');
     }
     const { bitmap, ratio } = await this._fitBitmapToGpu(decoded);
-    return { texture: Texture.from(bitmap), ratio };
+    // skipCache: the caller caches it under the MOC's alias, and dropping that
+    // entry alone must let it go.
+    return { texture: Texture.from(bitmap, true), ratio };
   }
 
   /**
@@ -3900,7 +3925,7 @@ export class LayoutController {
    * need be, as _textureFromDataUrl does for an embedded one.
    * @param {String} url
    * @returns {Promise<{texture: Texture, ratio: Number}>} The texture, and its
-   *   width over the image's, by which the MOC's scale is divided
+   *   longer side over the image's, by which the MOC's scale is divided
    * @throws {Error} If the image cannot be fetched or decoded
    * @private
    */
@@ -3913,7 +3938,8 @@ export class LayoutController {
     }
     const decoded = await createImageBitmap(await response.blob());
     const { bitmap, ratio } = await this._fitBitmapToGpu(decoded);
-    return { texture: Texture.from(bitmap), ratio };
+    // skipCache, as in _textureFromDataUrl.
+    return { texture: Texture.from(bitmap, true), ratio };
   }
 
   /**

@@ -391,6 +391,17 @@ describe("LayoutController MOC registration", function () {
       expect(ratio).toBe(0.5);
       texture.destroy(true);
     });
+
+    it("leaves the texture out of the cache, for its caller to key", async function () {
+      const canvas = document.createElement('canvas');
+      canvas.width = 4;
+      canvas.height = 4;
+
+      const { texture } = await controller._textureFromDataUrl(canvas.toDataURL('image/png'));
+
+      expect(Assets.cache.has(texture.source.resource)).toBeFalse();
+      texture.destroy(true);
+    });
   });
 
   describe("_loadLayoutMocs with an image too large for the GPU", function () {
@@ -457,6 +468,19 @@ describe("LayoutController MOC registration", function () {
 
       expect([texture.width, texture.height]).toEqual([2, 6]);
       expect(track.scale).toBe(4);
+    });
+
+    it("scales a thin image's MOC by how much its long side shrank", async function () {
+      const { track, texture } = await loadCloudMoc(1, 12);
+
+      expect([texture.width, texture.height]).toEqual([1, 6]);
+      expect(track.scale).toBe(4);
+    });
+
+    it("caches the texture under the MOC's alias only", async function () {
+      const { texture } = await loadCloudMoc(12, 4);
+
+      expect(Assets.cache.has(texture.source.resource)).toBeFalse();
     });
 
     it("leaves an image exactly at the limit and its scale alone", async function () {

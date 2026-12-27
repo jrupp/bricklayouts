@@ -11665,6 +11665,28 @@ describe("LayoutController", function() {
                     expect(snackbarText()).toBeUndefined();
                 });
 
+            it("loads the layout once its own MOCs register, before the listing ends",
+                async function () {
+                    startPendingListing();
+                    let registered = false;
+                    spyOn(layoutController, '_unresolvedAliases')
+                        .and.callFake(() => (registered ? [] : ['cloudMoc1']));
+                    const resetSpy = spyOn(layoutController, 'reset').and.callThrough();
+
+                    const importing = layoutController._importLayout(
+                        structuredClone(layoutFileOne), CLOUD_INFO
+                    );
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                    expect(resetSpy).not.toHaveBeenCalled();
+
+                    // The listing is still fetching other MOCs' images.
+                    registered = true;
+                    await importing;
+
+                    expect(resetSpy).toHaveBeenCalled();
+                    expect(cover.classList.contains('hidden')).toBeTrue();
+                });
+
             it("does not load the layout when the wait times out", async function () {
                 jasmine.clock().install();
                 startPendingListing();
