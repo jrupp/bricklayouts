@@ -784,6 +784,18 @@ export class Component extends Container {
   }
 
   /**
+   * Whether an alias has the form of a texture generated and cached on first
+   * use by _generateBaseplateTexture or _generateStructureOnBaseplateTexture
+   * (`<base>-#rrggbb`). Until then it is not in the cache, so a custom MOC must
+   * not be allowed to take the alias first.
+   * @param {String} alias
+   * @returns {Boolean}
+   */
+  static isGeneratedAlias(alias) {
+    return /-#[0-9a-f]{6}$/i.test(alias);
+  }
+
+  /**
    * Generates the texture for the baseplate.
    * @returns {Texture} The generated baseplate texture.
    */

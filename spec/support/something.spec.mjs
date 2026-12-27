@@ -11487,6 +11487,27 @@ describe("LayoutController", function() {
                 expect(layoutController.currentLayer.children.some((c) => c.baseData?.alias === alias))
                     .toBeTrue();
             });
+
+            it("keeps the current layout when a MOC reuses an internal alias", async function() {
+                await layoutController._importLayout(structuredClone(layoutFileOne));
+                const before = [...layoutController.currentLayer.children];
+                const canvas = document.createElement('canvas');
+                canvas.width = 4;
+                canvas.height = 4;
+                const data = layoutWithMoc({
+                    alias: 'photoOutlineSvg',
+                    name: 'Evil',
+                    textureData: canvas.toDataURL('image/png'),
+                });
+
+                await expectAsync(layoutController._importLayout(data))
+                    .toBeRejectedWithError(/photoOutlineSvg/);
+
+                const after = layoutController.currentLayer.children;
+                expect(before.length).toBeGreaterThan(0);
+                expect(after.length).toBe(before.length);
+                expect(after.every((child, i) => child === before[i])).toBeTrue();
+            });
         });
 
         describe("cloud layout loads and the cloud MOC list", function() {

@@ -2984,8 +2984,8 @@ export class LayoutController {
 
   /**
    * Register custom MOCs embedded in a layout file so their components can be
-   * deserialized. Aliases that already exist in the base data are left
-   * untouched.
+   * deserialized. Aliases that already exist in the base data, or that belong
+   * to an internal asset, are left untouched.
    * @param {Array<SerializedMoc>} mocs
    * @returns {Promise<void>}
    * @private
@@ -2997,6 +2997,17 @@ export class LayoutController {
     const needToLoad = new Array();
     for (const moc of mocs) {
       if (!moc?.alias || typeof moc.alias !== 'string' || assets.some((t) => t.alias === moc.alias)) {
+        continue;
+      }
+      // Any other alias the app already uses belongs to an internal asset, and
+      // registering the MOC would overwrite it: one in another manifest bundle
+      // (photoOutlineSvg, which is loaded lazily so may not be cached yet), a
+      // texture Component generates on first use, or any other cached entry.
+      // Assets.resolver is not consulted, as a deleted MOC leaves its resolver
+      // entry behind (see _removeMocLocally).
+      if (this.trackData.bundles.some((bundle) => bundle.assets.some((t) => t.alias === moc.alias))
+        || Component.isGeneratedAlias(moc.alias) || Assets.cache.has(moc.alias)) {
+        console.warn(`Custom MOC "${moc.alias}" uses a name the app reserves; it will be omitted`);
         continue;
       }
       /** @type {TrackData} */
@@ -4764,7 +4775,12 @@ export class LayoutController {
     const unloaded = neededAliases.filter(a => !Assets.cache.has(a));
     // Assets turns a key it does not know into a URL and fetches it, so a type
     // naming a MOC that failed to register (bad textureData) must not reach it.
-    const unregistered = unloaded.filter(a => !Assets.resolver.hasKey(a));
+    // Components are built from the base data, so a type missing from it (such
+    // as a MOC refused for reusing an internal alias) must also stop the import
+    // here, before reset() clears the current layout.
+    const known = new Set(this.trackData.bundles[0].assets.map((track) => track.alias));
+    const unregistered = neededAliases.filter((a) => !known.has(a)
+      || (!Assets.cache.has(a) && !Assets.resolver.hasKey(a)));
     if (unregistered.length > 0) {
       throw new Error(`Layout uses unavailable components: ${unregistered.join(', ')}`);
     }
