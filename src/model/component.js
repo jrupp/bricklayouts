@@ -324,6 +324,10 @@ export class Component extends Container {
       ({ width: this.#width, height: this.#height } = {...this.baseData, ...options});
       this.#units = 'studs';
       this.sprite = new TilingSprite({texture: Assets.get(this.baseData.alias), width: this.#width, height: this.#height});
+      // A tile shrunk to fit the GPU is tiled larger, so the tiled area keeps its size.
+      if (this.baseData.textureRatio) {
+        this.sprite.tileScale.set(1 / this.baseData.textureRatio);
+      }
       this.sprite.anchor.set(0.5);
     } else if (this.baseData.type === DataTypes.TEXT) {
       this.#color = new Color(options.color ?? this.baseData.color ?? 0xA0A5A9);
@@ -354,8 +358,8 @@ export class Component extends Container {
     } else {
       throw new Error(`Unsupported component type: ${this.baseData.type}`);
     }
-    if (baseData.scale) {
-      this.sprite.scale.set(baseData.scale);
+    if (baseData.scale || baseData.textureRatio) {
+      this.sprite.scale.set(Component.spriteScale(baseData));
     }
 
     if (this.baseData.type === DataTypes.PHOTO) {
@@ -784,6 +788,22 @@ export class Component extends Container {
   }
 
   /**
+   * The scale a sprite of this base data is drawn at. A MOC whose image was
+   * shrunk to fit the GPU is drawn larger by as much, so it keeps its size;
+   * its saved `scale` stays the one for the full-size image. A tileable MOC
+   * makes up for the shrink in its tile scale instead, so its sprite keeps
+   * the saved scale.
+   * @param {TrackData} baseData
+   * @returns {Number}
+   */
+  static spriteScale(baseData) {
+    if (baseData.type === DataTypes.TILEABLE) {
+      return baseData.scale || 1;
+    }
+    return (baseData.scale || 1) / (baseData.textureRatio || 1);
+  }
+
+  /**
    * Whether an alias has the form of a texture generated and cached on first
    * use by _generateBaseplateTexture or _generateStructureOnBaseplateTexture
    * (`<base>-#rrggbb`). Until then it is not in the cache, so a custom MOC must
@@ -845,7 +865,7 @@ export class Component extends Container {
       let tempContainer = new Container();
       // Tiled at the inverse of the scale, so the studs are one stud apart once
       // the sprite is scaled.
-      const tileScale = 1 / (this.baseData.scale || 1);
+      const tileScale = 1 / Component.spriteScale(this.baseData);
       let bpSprite = new TilingSprite({
         texture: Assets.get("baseplate"),
         width: this.#width,

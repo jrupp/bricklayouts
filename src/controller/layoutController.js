@@ -74,6 +74,10 @@ export { DataTypes };
  * @property {Number} [height] The height of the component, in pixels. Only used for shapes and baseplates.
  * @property {Number} [onbp] The default baseplate color to render this structure on. The presence of this property indicates the structure is designed to be placed on a baseplate (i.e., has bottom studs).
  * @property {Number} [mine] Whether this track is user-created and should be shown in the "My MOCs" category (1 for true, 0 or undefined for false).
+ * @property {Number} [textureRatio] For a MOC whose image was shrunk to fit the GPU, the
+ *   texture's size over the image's. Never saved.
+ * @property {String|Blob} [sourceImage] For such a MOC, the full-size image: the embedded
+ *   data URL, or the image fetched from `src`. Never saved.
  */
 let TrackData;
 export { TrackData };
@@ -211,6 +215,13 @@ export class LayoutController {
    * @type {Number}
    */
   static CLOUD_MOCS_WAIT_MS = 3 * 60 * 1000;
+
+  /**
+   * How often a layout waiting on the cloud MOCs checks whether its own have
+   * registered.
+   * @type {Number}
+   */
+  static CLOUD_MOCS_POLL_MS = 250;
 
   /** The `code` of the error thrown when that wait runs out. */
   static CLOUD_MOCS_TIMEOUT = 'CLOUD_MOCS_TIMEOUT';
@@ -2972,7 +2983,11 @@ export class LayoutController {
       /** @type {SerializedMoc} */
       const serialized = this._serializeMocTrack(track);
       try {
-        serialized.textureData = await this.app.renderer.extract.base64({ target: texture, format: 'png' });
+        // A texture shrunk to fit the GPU is not what the MOC's scale is for, so
+        // the full-size image it came from is saved instead.
+        serialized.textureData = track.textureRatio
+          ? await this._fullSizeTextureData(track)
+          : await this.app.renderer.extract.base64({ target: texture, format: 'png' });
       } catch (error) {
         console.error(`Failed to extract texture for custom MOC "${alias}":`, error);
         continue;
@@ -2994,7 +3009,9 @@ export class LayoutController {
     /** @type {Array<TrackData>} */
     const assets = this.trackData.bundles[0].assets;
     let added = false;
-    const needToLoad = new Array();
+    // The signed-in account's MOC module, which a logout or a new sign-in
+    // replaces (see disableCloudFeatures).
+    const account = this._cloudMocs;
     for (const moc of mocs) {
       if (!moc?.alias || typeof moc.alias !== 'string' || assets.some((t) => t.alias === moc.alias)) {
         continue;
@@ -3012,37 +3029,61 @@ export class LayoutController {
       }
       /** @type {TrackData} */
       const newAsset = { src: '' };
-      // The texture's width over the embedded image's, when it had to shrink.
+      // The texture's size over the source image's, when it had to shrink.
       let textureRatio = 1;
+      let texture;
+      // The full-size image, kept for _serializeMocs if the texture shrank.
+      let sourceImage = moc.textureData;
       if (moc.textureData !== void 0 && moc.textureData !== null) {
         try {
-          // Only cache on success: caching an undefined texture would leave the
-          // alias looking loaded to Assets.cache.has() checks further down.
-          const { texture, ratio } = await this._textureFromDataUrl(moc.textureData);
-          Assets.cache.set(moc.alias, texture);
-          textureRatio = ratio;
+          ({ texture, ratio: textureRatio } = await this._textureFromDataUrl(moc.textureData));
         } catch (error) {
           console.error(`Failed to load texture for custom MOC "${moc.alias}":`, error);
           continue;
         }
       } else if (moc.src !== void 0 && moc.src !== null) {
         // Only server-supplied MOCs reach this branch (cloud/public layouts and
-        // listMocs); the URL is loaded as-is, so _validateImportData keeps `src`
-        // out of untrusted local layout files.
+        // listMocs); the URL is fetched as-is, so _validateImportData keeps `src`
+        // out of untrusted local layout files. It is loaded now rather than left
+        // to Assets.load, which would upload it at full size: how much it shrank
+        // to fit the GPU must be known before any component is built from it.
+        try {
+          ({
+            texture, ratio: textureRatio, blob: sourceImage,
+          } = await this._textureFromUrl(moc.src));
+        } catch (error) {
+          console.error(`Failed to load the image for custom MOC "${moc.alias}":`, error);
+          continue;
+        }
         newAsset.src = moc.src;
-        Assets.add({alias: moc.alias, src: moc.src});
       } else {
         console.warn(`Custom MOC "${moc.alias}" has no texture data or source; it will be omitted from the layout`);
         continue;
       }
+      // Another registration (a cloud listing and a layout import can overlap)
+      // may have taken the alias while this image loaded; the first one keeps it.
+      // A MOC with a cloud id belongs to the account that listed it, and that
+      // account may have signed out while its image loaded; logging out has
+      // already cleared its MOCs, so this one must not appear after it.
+      if (assets.some((t) => t.alias === moc.alias) || Assets.cache.has(moc.alias)
+        || (typeof moc.mocId === 'string' && this._cloudMocs !== account)) {
+        texture.destroy(true);
+        continue;
+      }
+      // Only cached once loaded: caching an undefined texture would leave the
+      // alias looking loaded to Assets.cache.has() checks further down.
+      Assets.cache.set(moc.alias, texture);
       MOC_TRACK_KEYS.forEach((key) => {
         if (moc[key] !== void 0) {
           newAsset[key] = moc[key];
         }
       });
-      // A texture shrunk to fit the GPU is drawn larger to keep its size.
-      if (textureRatio !== 1 && typeof newAsset.scale === 'number') {
-        newAsset.scale /= textureRatio;
+      // A texture shrunk to fit the GPU is drawn larger by Component to keep its
+      // size. `scale` stays the one saved with the full-size image, and so does
+      // the image itself, which _serializeMocs saves instead of the texture.
+      if (textureRatio !== 1) {
+        newAsset.textureRatio = textureRatio;
+        newAsset.sourceImage = sourceImage;
       }
       // Only MOCs coming from the cloud carry an id; it is deliberately absent
       // from MOC_TRACK_KEYS so downloaded layouts stay portable between accounts.
@@ -3067,20 +3108,16 @@ export class LayoutController {
         }
         continue;
       }
+      // A placeholder first: the browser can be rebuilt while the real image is
+      // extracted (another registration, a category or search change), and the
+      // track must be in `assets` by then so an overlapping one is refused.
+      newAsset.image = this._createPlaceholderImage(newAsset);
       assets.push(newAsset);
-      if (Assets.cache.has(moc.alias)) {
-        newAsset.image = await this.extractTrackImage(newAsset);
-      } else {
-        newAsset.image = this._createPlaceholderImage(newAsset);
-        needToLoad.push(moc.alias);
-      }
+      this._replacePlaceholderImage(newAsset, await this.extractTrackImage(newAsset));
       added = true;
     }
     if (added) {
       this.createComponentBrowser();
-      if (needToLoad.length > 0) {
-        this._backgroundLoadRemaining(needToLoad);
-      }
     }
   }
 
@@ -3286,9 +3323,10 @@ export class LayoutController {
   }
 
   /**
-   * Holds a layout load back until the user's cloud MOCs are registered, but
-   * only when the layout names a MOC that is not registered yet and the cloud
-   * MOCs are still loading. Covers the page meanwhile.
+   * Holds a layout load back until the MOCs it names are registered or the
+   * user's cloud MOCs have finished loading, but only when the layout names a
+   * MOC that is not registered yet and the cloud MOCs are still loading.
+   * Covers the page meanwhile.
    * @param {SerializedLayout} data The layout about to be loaded
    * @returns {Promise<void>} Resolves once the load may go ahead
    * @throws {Error} With `code` CLOUD_MOCS_TIMEOUT when the MOCs are still not
@@ -3305,11 +3343,23 @@ export class LayoutController {
       ? () => {}
       : LayoutController.#showEditorLoading('Loading your layout...');
     let timer;
+    let poll;
     try {
       const timedOut = new Promise((resolve) => {
         timer = setTimeout(() => resolve(true), LayoutController.CLOUD_MOCS_WAIT_MS);
       });
-      if (await Promise.race([loading.then(() => false), timedOut])) {
+      // The listing registers MOCs one by one as their images arrive, so the
+      // layout goes ahead once its own are in, not after the whole account's.
+      // shortcut: polls rather than listening for registrations; fine for one
+      // wait at a time, which is all a layout load makes.
+      const registered = new Promise((resolve) => {
+        poll = setInterval(() => {
+          if (this._unresolvedAliases(data).length === 0) {
+            resolve(false);
+          }
+        }, LayoutController.CLOUD_MOCS_POLL_MS);
+      });
+      if (await Promise.race([loading.then(() => false), registered, timedOut])) {
         const error = new Error(
           'Your custom MOCs could not be loaded, so the layout was not opened. '
           + 'Check your connection and try again.',
@@ -3319,6 +3369,7 @@ export class LayoutController {
       }
     } finally {
       clearTimeout(timer);
+      clearInterval(poll);
       hideLoading();
     }
   }
@@ -3824,7 +3875,7 @@ export class LayoutController {
    * 8064x6048 phone photo.
    * @param {ImageBitmap} bitmap Closed when a smaller copy replaces it
    * @returns {Promise<{bitmap: ImageBitmap, ratio: Number}>} The image to use,
-   *   and its width over the original's: 1 when it already fits
+   *   and its longer side over the original's: 1 when it already fits
    * @private
    */
   async _fitBitmapToGpu(bitmap) {
@@ -3839,7 +3890,9 @@ export class LayoutController {
     const ctx = canvas.getContext('2d');
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    const ratio = canvas.width / bitmap.width;
+    // From the longer side: the shorter one is rounded, down to 1 pixel for a
+    // thin image, so its ratio can be far off.
+    const ratio = Math.max(canvas.width, canvas.height) / Math.max(bitmap.width, bitmap.height);
     // An ImageBitmap rather than the canvas: PixiJS cannot extract a
     // canvas-backed texture, which saving the MOC does.
     const scaled = await createImageBitmap(canvas);
@@ -3852,8 +3905,8 @@ export class LayoutController {
    * GPU if need be.
    * @param {String} dataUrl
    * @returns {Promise<{texture: Texture, ratio: Number}>} The texture, and its
-   *   width over the embedded image's, by which the MOC's scale is divided to
-   *   keep its size on the layout
+   *   longer side over the embedded image's, by which the MOC's scale is
+   *   divided to keep its size on the layout
    * @throws {Error} If the data URL is malformed or the image cannot be decoded
    * @private
    */
@@ -3886,7 +3939,66 @@ export class LayoutController {
       throw new Error('Texture is too large');
     }
     const { bitmap, ratio } = await this._fitBitmapToGpu(decoded);
-    return { texture: Texture.from(bitmap), ratio };
+    // skipCache: the caller caches it under the MOC's alias, and dropping that
+    // entry alone must let it go.
+    return { texture: Texture.from(bitmap, true), ratio };
+  }
+
+  /**
+   * Fetch a server-supplied MOC image into a Texture, shrunk to fit the GPU if
+   * need be, as _textureFromDataUrl does for an embedded one.
+   * @param {String} url
+   * @returns {Promise<{texture: Texture, ratio: Number, blob: Blob}>} The
+   *   texture, its longer side over the image's, and the fetched image
+   * @throws {Error} If the image cannot be fetched or decoded
+   * @private
+   */
+  async _textureFromUrl(url) {
+    // A CORS fetch, as Assets.load makes for an image URL; WebGL refuses a
+    // cross-origin image without CORS anyway.
+    const response = await fetch(url);
+    if (!response.ok) {
+      throw new Error(`Failed to fetch image: ${response.status}`);
+    }
+    const blob = await response.blob();
+    const decoded = await createImageBitmap(blob);
+    const { bitmap, ratio } = await this._fitBitmapToGpu(decoded);
+    // skipCache, as in _textureFromDataUrl.
+    return { texture: Texture.from(bitmap, true), ratio, blob };
+  }
+
+  /**
+   * The full-size image of a MOC whose texture was shrunk to fit the GPU, as a
+   * data URL: the embedded data it was loaded from, or the image first fetched
+   * from its `src`. Not fetched again: a presigned `src` expires.
+   * shortcut: keeps each shrunk MOC's full-size image in memory for the
+   * session; drop it if memory on small devices becomes a problem.
+   * @param {TrackData} track
+   * @returns {Promise<String>}
+   * @throws {Error} If the image is not a supported type
+   * @private
+   */
+  async _fullSizeTextureData(track) {
+    if (typeof track.sourceImage === 'string') {
+      return track.sourceImage;
+    }
+    // Typed from its bytes, as the host's Content-Type may be missing.
+    const { checkMagicBytes } = await import('../utils/imageValidation.js');
+    const magic = checkMagicBytes(await track.sourceImage.arrayBuffer());
+    if (!magic.ok) {
+      throw new Error('Unsupported image type');
+    }
+    const blob = new Blob([track.sourceImage], { type: magic.mime });
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+    if (!MOC_TEXTURE_DATA_URL.test(dataUrl)) {
+      throw new Error('Unsupported image type');
+    }
+    return dataUrl;
   }
 
   /**

@@ -853,7 +853,7 @@ export class EditorController {
     console.log('Save Component');
     this.dirty = true;
     this.baseData.scale = parseFloat(document.getElementById('componentScale').value);
-    this.newComp.sprite.scale.set(this.baseData.scale);
+    this.newComp.sprite.scale.set(Component.spriteScale(this.baseData));
     if (this.isAdmin) {
       let tempAlias = document.getElementById('componentAlias').value;
 
