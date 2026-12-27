@@ -192,7 +192,10 @@ describe("LayoutController MOC registration", function () {
       if (Assets.cache.has('mocDeleted')) {
         Assets.cache.get('mocDeleted').destroy(true);
       }
-      ['photoOutlineSvg', 'baseplate-32x32-ff0000', 'mocDeleted'].forEach((alias) => {
+      [
+        'photoOutlineSvg', 'baseplate-32x32-ff0000', 'baseplate-32x32-#ff0000', 'house-#00FF00',
+        'mocDeleted',
+      ].forEach((alias) => {
         if (Assets.cache.has(alias)) {
           Assets.cache.remove(alias);
         }
@@ -249,6 +252,18 @@ describe("LayoutController MOC registration", function () {
       ]);
 
       expect(Assets.cache.get('baseplate-32x32-ff0000')).toBe(original);
+      expect(assets.length).toBe(0);
+    });
+
+    it("refuses the alias of a generated texture before it is drawn", async function () {
+      // The forms Component caches baseplate and structure-on-baseplate textures under.
+      const aliases = ['baseplate-32x32-#ff0000', 'house-#00FF00'];
+
+      const mocs = aliases.map((alias) => ({ alias, textureData, name: 'Evil' }));
+
+      await controller._loadLayoutMocs(mocs);
+
+      expect(aliases.filter((alias) => Assets.cache.has(alias))).toEqual([]);
       expect(assets.length).toBe(0);
     });
 

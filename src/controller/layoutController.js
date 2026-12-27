@@ -3001,11 +3001,12 @@ export class LayoutController {
       }
       // Any other alias the app already uses belongs to an internal asset, and
       // registering the MOC would overwrite it: one in another manifest bundle
-      // (photoOutlineSvg, which is loaded lazily so may not be cached yet), or a
-      // cached texture under a derived key. Assets.resolver is not consulted, as
-      // a deleted MOC leaves its resolver entry behind (see _removeMocLocally).
+      // (photoOutlineSvg, which is loaded lazily so may not be cached yet), a
+      // texture Component generates on first use, or any other cached entry.
+      // Assets.resolver is not consulted, as a deleted MOC leaves its resolver
+      // entry behind (see _removeMocLocally).
       if (this.trackData.bundles.some((bundle) => bundle.assets.some((t) => t.alias === moc.alias))
-        || Assets.cache.has(moc.alias)) {
+        || Component.isGeneratedAlias(moc.alias) || Assets.cache.has(moc.alias)) {
         console.warn(`Custom MOC "${moc.alias}" uses a name the app reserves; it will be omitted`);
         continue;
       }
