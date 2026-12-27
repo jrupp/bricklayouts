@@ -1737,4 +1737,211 @@ describe("EditorController", function () {
       expect(document.getElementById('componentEditor').classList.contains('hidden')).toBeTrue();
     });
   });
+
+  describe("dialog overlays", function () {
+    let controller;
+    let layoutController;
+    let fixture;
+    let overlaysBefore;
+
+    /**
+     * Stands in for BeerCSS 4.0.19's `ui()` on a dialog. Like BeerCSS, it reuses
+     * the overlay just before the dialog, or inserts one there, and on close
+     * only deactivates it: BeerCSS never removes an overlay. It skips the 90 ms
+     * BeerCSS waits after inserting one.
+     */
+    function beerUi(selector) {
+      const dialog = document.querySelector(selector);
+      if (!dialog) {
+        return;
+      }
+      let overlay = dialog.previousElementSibling;
+      if (!overlay?.classList.contains('overlay')) {
+        overlay = document.createElement('div');
+        overlay.className = 'overlay';
+        dialog.before(overlay);
+      }
+      if (dialog.open) {
+        overlay.classList.remove('active');
+        dialog.close();
+      } else {
+        overlay.classList.add('active');
+        dialog.show();
+      }
+    }
+
+    /** Overlays added to the page since the spec started. */
+    const strayOverlays = () => (
+      document.querySelectorAll('body > .overlay').length - overlaysBefore
+    );
+
+    /** Resolves once the dialog's close event (queued by `close()`) has run. */
+    const closed = (dialog) => new Promise((resolve) => {
+      dialog.addEventListener('close', resolve, { once: true });
+    });
+
+    /** Closes the dialog the way BeerCSS does and waits for it to close. */
+    async function closeWithUi(id) {
+      const dialog = document.getElementById(id);
+      const done = closed(dialog);
+      window.ui(`#${id}`);
+      await done;
+    }
+
+    beforeEach(function () {
+      if (!window.ui) {
+        window.ui = () => {};
+      }
+      spyOn(window, 'ui').and.callFake(beerUi);
+      spyOn(console, 'log');
+      // A real Component needs a live renderer and layout layer.
+      spyOn(EditorController.prototype, '_createEditorComponent')
+        .and.callFake(function () {
+          this.newComp = {
+            baseData: this.baseData,
+            connections: [],
+            sprite: { scale: { x: 1 }, setSize: () => {} },
+            destroy: () => {},
+          };
+        });
+      spyOn(EditorController.prototype, 'exportComponent').and.resolveTo(undefined);
+      fixture = createEditorDom();
+      layoutController = createFakeLayoutController();
+      layoutController.exitEditorMode = jasmine.createSpy('exitEditorMode');
+      controller = new EditorController(layoutController, false);
+      overlaysBefore = document.querySelectorAll('body > .overlay').length;
+    });
+
+    afterEach(function () {
+      try {
+        controller.reset();
+      } finally {
+        fixture.remove();
+        ['editorSizeDialog', 'editorExitDialog'].forEach((id) => {
+          const dialog = document.getElementById(id);
+          if (dialog?.previousElementSibling?.classList.contains('overlay')) {
+            dialog.previousElementSibling.remove();
+          }
+          dialog?.remove();
+        });
+      }
+    });
+
+    describe("size dialog", function () {
+      it("opens over an active overlay", function () {
+        controller.show(null);
+
+        const dialog = document.getElementById('editorSizeDialog');
+        expect(dialog.open).toBeTrue();
+        expect(dialog.previousElementSibling.classList).toContain('overlay');
+        expect(dialog.previousElementSibling.classList).toContain('active');
+      });
+
+      it("leaves no overlay after being canceled again and again", async function () {
+        for (let i = 1; i <= 3; i += 1) {
+          controller.show(null);
+          expect(document.getElementById('editorSizeDialog').open).toBeTrue();
+          // eslint-disable-next-line no-await-in-loop
+          await closeWithUi('editorSizeDialog');
+          expect(document.getElementById('editorSizeDialog')).toBeNull();
+          expect(layoutController.exitEditorMode).toHaveBeenCalledTimes(i);
+        }
+
+        expect(strayOverlays()).toBe(0);
+      });
+
+      it("leaves no overlay after Confirm, and shows the editor", async function () {
+        controller.show(null);
+        const dialog = document.getElementById('editorSizeDialog');
+        const done = closed(dialog);
+        document.getElementById('editorSizeWidth').value = '4';
+        document.getElementById('editorSizeHeight').value = '2';
+
+        document.getElementById('editorSizeDialogConfirm').click();
+        await done;
+
+        expect(dialog.isConnected).toBeFalse();
+        expect(strayOverlays()).toBe(0);
+        expect(layoutController.exitEditorMode).not.toHaveBeenCalled();
+        expect(document.getElementById('componentEditor').classList.contains('hidden')).toBeFalse();
+      });
+
+      it("takes the old dialog's overlay with it when shown again while open", async function () {
+        controller.show(null);
+        controller.show(null);
+
+        expect(document.querySelectorAll('#editorSizeDialog').length).toBe(1);
+        expect(strayOverlays()).toBe(1);
+        expect(document.getElementById('editorSizeDialog').previousElementSibling.classList)
+          .toContain('active');
+
+        await closeWithUi('editorSizeDialog');
+        expect(strayOverlays()).toBe(0);
+      });
+
+      it("takes its overlay with it when reset() removes it while open", function () {
+        controller.show(null);
+
+        controller.reset();
+
+        expect(document.getElementById('editorSizeDialog')).toBeNull();
+        expect(strayOverlays()).toBe(0);
+      });
+    });
+
+    describe("unsaved-changes dialog", function () {
+      beforeEach(function () {
+        controller.committed = false;
+      });
+
+      it("leaves no overlay after being dismissed again and again", async function () {
+        for (let i = 0; i < 3; i += 1) {
+          controller.checkExit();
+          expect(document.getElementById('editorExitDialog').open).toBeTrue();
+          // eslint-disable-next-line no-await-in-loop
+          await closeWithUi('editorExitDialog');
+          expect(document.getElementById('editorExitDialog')).toBeNull();
+        }
+
+        expect(strayOverlays()).toBe(0);
+        expect(layoutController.exitEditorMode).not.toHaveBeenCalled();
+      });
+
+      ['editorExitDialogDiscard', 'editorExitDialogSave'].forEach((buttonId) => {
+        it(`leaves no overlay after ${buttonId}, and exits the editor`, async function () {
+          controller.checkExit();
+          const done = closed(document.getElementById('editorExitDialog'));
+
+          document.getElementById(buttonId).click();
+          await done;
+          await Promise.resolve();
+          await Promise.resolve();
+
+          expect(document.getElementById('editorExitDialog')).toBeNull();
+          expect(strayOverlays()).toBe(0);
+          expect(layoutController.exitEditorMode).toHaveBeenCalledTimes(1);
+        });
+      });
+
+      it("takes the old prompt's overlay with it when prompting again", async function () {
+        controller.checkExit();
+        controller.checkExit();
+
+        expect(document.querySelectorAll('#editorExitDialog').length).toBe(1);
+        expect(strayOverlays()).toBe(1);
+
+        await closeWithUi('editorExitDialog');
+        expect(strayOverlays()).toBe(0);
+      });
+
+      it("takes its overlay with it when reset() removes it while open", function () {
+        controller.checkExit();
+
+        controller.reset();
+
+        expect(document.getElementById('editorExitDialog')).toBeNull();
+        expect(strayOverlays()).toBe(0);
+      });
+    });
+  });
 });
