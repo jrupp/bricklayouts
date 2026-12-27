@@ -1,7 +1,11 @@
 node_modules
+test-data/
 #src/pixi.mjs
 #src/pixi.mjs.map
 src/cloud
 spec/cloud
 .cloud-private
 .kiro/specs
+.claude/plans
+.claude/worktrees
+openapi.json

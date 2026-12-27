@@ -1,4 +1,9 @@
+/*!
+ * Copyright (c) 2026 BrickLayouts. All rights reserved.
+ */
+
 import { AccountMenuController } from '../../src/controller/accountMenuController.js';
+import { LayoutController } from '../../src/controller/layoutController.js';
 
 function flushPromises() {
   return new Promise((resolve) => { setTimeout(resolve, 0); });
@@ -73,6 +78,42 @@ describe('AccountMenuController', () => {
     it('should not throw when buttonElement is null', () => {
       controller.buttonElement = null;
       expect(() => controller.updateButtonAppearance()).not.toThrow();
+    });
+  });
+
+  describe('handleLogout', () => {
+    let fakeLayout;
+
+    beforeEach(() => {
+      mockAuthManager.signOut = jasmine.createSpy('signOut').and.resolveTo();
+      mockAuthManager.clearCloudFeatures = jasmine.createSpy('clearCloudFeatures');
+      fakeLayout = {
+        refuseInEditorMode: jasmine.createSpy('refuseInEditorMode').and.resolveTo(false),
+        isCloudLayout: () => false,
+        disableCloudFeatures: jasmine.createSpy('disableCloudFeatures'),
+        updateCloudMenuVisibility: jasmine.createSpy('updateCloudMenuVisibility')
+          .and.resolveTo(),
+      };
+      spyOn(LayoutController, 'getInstance').and.returnValue(fakeLayout);
+    });
+
+    it('keeps the session when the editor is open', async () => {
+      fakeLayout.refuseInEditorMode.and.resolveTo(true);
+
+      await controller.handleLogout();
+
+      expect(fakeLayout.refuseInEditorMode)
+        .toHaveBeenCalledWith('You must exit the Editor to sign out.');
+      expect(mockAuthManager.signOut).not.toHaveBeenCalled();
+      expect(mockAuthManager.clearCloudFeatures).not.toHaveBeenCalled();
+      expect(fakeLayout.disableCloudFeatures).not.toHaveBeenCalled();
+    });
+
+    it('signs out when the editor is closed', async () => {
+      await controller.handleLogout();
+
+      expect(mockAuthManager.signOut).toHaveBeenCalledTimes(1);
+      expect(fakeLayout.disableCloudFeatures).toHaveBeenCalledTimes(1);
     });
   });
 });
